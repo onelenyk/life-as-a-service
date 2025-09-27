@@ -42,6 +42,5 @@ class DefaultSTTComponent(
 
     override fun stopListening() {
         builtInSTTRecognizer.stopListening()
-        isListening.value = false
     }
 }

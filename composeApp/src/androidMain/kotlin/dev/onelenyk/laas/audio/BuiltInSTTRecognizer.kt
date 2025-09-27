@@ -13,6 +13,8 @@ class BuiltInSTTRecognizer(private val context: Context) : RecognitionListener {
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var resultListener: ((String) -> Unit)? = null
+    private var onSpeechStartListener: (() -> Unit)? = null
+    private var onSpeechEndListener: (() -> Unit)? = null
 
     init {
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
@@ -23,13 +25,15 @@ class BuiltInSTTRecognizer(private val context: Context) : RecognitionListener {
         resultListener = listener
     }
 
+
+
     fun startListening(
         language: String = "uk-UA",
         prompt: String? = null,
         maxResults: Int = 1,
-        speechInputMinimumLengthMillis: Int = 1500,
-        speechInputCompleteSilenceLengthMillis: Int = 500,
-        speechInputPossiblyCompleteSilenceLengthMillis: Int = 1000,
+        speechInputMinimumLengthMillis: Int = 15000,
+        speechInputCompleteSilenceLengthMillis: Int = 3000,
+        speechInputPossiblyCompleteSilenceLengthMillis: Int = 5000,
         webSearchOnly: Boolean = false,
         preferOffline: Boolean = false
     ) {
@@ -68,6 +72,7 @@ class BuiltInSTTRecognizer(private val context: Context) : RecognitionListener {
 
     override fun onBeginningOfSpeech() {
         Log.d("BuiltInSTT", "Beginning of speech")
+        onSpeechStartListener?.invoke()
     }
 
     override fun onRmsChanged(rmsdB: Float) {}
