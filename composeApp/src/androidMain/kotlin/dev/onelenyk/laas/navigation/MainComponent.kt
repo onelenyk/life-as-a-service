@@ -1,12 +1,11 @@
 package dev.onelenyk.laas.navigation
 
-import androidx.activity.ComponentActivity
 import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
 import com.arkivanov.decompose.value.update
+import dev.onelenyk.laas.audio.VoskRecognizer
 import dev.onelenyk.laas.permissions.PermissionData
-import dev.onelenyk.laas.permissions.PermissionRequester
 import dev.onelenyk.laas.permissions.PermissionStatus
 import dev.onelenyk.laas.ui.coroutineScope
 import kotlinx.coroutines.coroutineScope
@@ -17,6 +16,8 @@ interface MainComponent {
     val model: Value<Model>
 
     fun onMicButtonClick()
+    fun navigateToSTTClick()
+    fun navigateToSettingsClick()
 
     data class Model(
         val text: String,
@@ -34,8 +35,11 @@ interface MainComponent {
 class DefaultMainComponent(
     componentContext: ComponentContext,
     private val permissionData: PermissionData,
-    private val permissionRequester: PermissionRequester,
-    private val activity: ComponentActivity,
+    private val voskRecognizer: VoskRecognizer,
+    private val showPermissionDialog: (PermissionStatus) -> Unit,
+    private val hidePermissionDialog: () -> Unit,
+    private val navigateToSettings: () -> Unit,
+    private val navigateToSTT: () -> Unit,
 ) : MainComponent, ComponentContext by componentContext {
 
 
@@ -51,7 +55,24 @@ class DefaultMainComponent(
     init {
         permissionData.permissionStatus.onEach { status ->
             _model.update { it.copy(permissionStatus = status) }
+            if (status == PermissionStatus.GRANTED) {
+                hidePermissionDialog()
+            } else if (status != PermissionStatus.UNKNOWN) {
+                showPermissionDialog(status)
+            }
         }.launchIn(coroutineScope)
+
+        voskRecognizer.setResultListener { text ->
+            _model.update { it.copy(text = text) }
+        }
+    }
+
+    override fun navigateToSTTClick() {
+        navigateToSTT()
+    }
+
+    override fun navigateToSettingsClick() {
+        navigateToSettingsClick()
     }
 
     override fun onMicButtonClick() {
@@ -59,14 +80,23 @@ class DefaultMainComponent(
             _model.update {
                 it.copy(
                     micState = when (it.micState) {
-                        MainComponent.MicState.IDLE -> MainComponent.MicState.LISTENING
-                        MainComponent.MicState.LISTENING -> MainComponent.MicState.IDLE
-                        MainComponent.MicState.SPEAKING -> MainComponent.MicState.IDLE
+                        MainComponent.MicState.IDLE -> {
+                            voskRecognizer.startRecognition()
+                            MainComponent.MicState.LISTENING
+                        }
+                        MainComponent.MicState.LISTENING -> {
+                            voskRecognizer.stopRecognition()
+                            MainComponent.MicState.IDLE
+                        }
+                        MainComponent.MicState.SPEAKING -> {
+                            voskRecognizer.stopRecognition()
+                            MainComponent.MicState.IDLE
+                        }
                     }
                 )
             }
         } else {
-            permissionRequester.requestRecordAudioPermission(activity)
+            showPermissionDialog(model.value.permissionStatus)
         }
     }
 }
