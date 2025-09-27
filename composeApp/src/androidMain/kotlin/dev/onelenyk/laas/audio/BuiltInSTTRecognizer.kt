@@ -23,12 +23,32 @@ class BuiltInSTTRecognizer(private val context: Context) : RecognitionListener {
         resultListener = listener
     }
 
-    fun startListening(language: String = "uk-UA") {
+    fun startListening(
+        language: String = "uk-UA",
+        prompt: String? = null,
+        maxResults: Int = 1,
+        speechInputMinimumLengthMillis: Int = 1500,
+        speechInputCompleteSilenceLengthMillis: Int = 500,
+        speechInputPossiblyCompleteSilenceLengthMillis: Int = 1000,
+        webSearchOnly: Boolean = false,
+        preferOffline: Boolean = false
+    ) {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+
+            prompt?.let { putExtra(RecognizerIntent.EXTRA_PROMPT, it) }
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, maxResults)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, speechInputMinimumLengthMillis)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, speechInputCompleteSilenceLengthMillis)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, speechInputPossiblyCompleteSilenceLengthMillis)
+            putExtra(RecognizerIntent.EXTRA_WEB_SEARCH_ONLY, webSearchOnly)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
         }
         speechRecognizer?.startListening(intent)
     }
@@ -72,7 +92,9 @@ class BuiltInSTTRecognizer(private val context: Context) : RecognitionListener {
             SpeechRecognizer.ERROR_NETWORK -> message = "Network related errors"
             SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> message = "Network operation timed out"
             SpeechRecognizer.ERROR_NO_MATCH -> message = "No recognition result matched"
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> message = "SpeechRecognizer service is currently busy"
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> message =
+                "SpeechRecognizer service is currently busy"
+
             SpeechRecognizer.ERROR_SERVER -> message = "Server side errors"
             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> message = "No speech input"
             else -> message = "Unknown speech recognition error"
