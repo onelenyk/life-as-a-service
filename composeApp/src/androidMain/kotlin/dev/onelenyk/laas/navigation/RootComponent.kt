@@ -94,7 +94,8 @@ class RootComponent(
 
     private fun sttComponent(componentContext: ComponentContext): STTComponent =
         DefaultSTTComponent(
-            componentContext = componentContext
+            componentContext = componentContext,
+            speechInputMinimumLengthMillis = 1500L
         )
 
     fun hidePermissionsDialog() {
