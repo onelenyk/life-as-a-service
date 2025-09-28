@@ -4,7 +4,7 @@ import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
 import com.arkivanov.decompose.value.update
-import dev.onelenyk.laas.audio.VoskRecognizer
+import dev.onelenyk.laas.audio.reco.VoskRecognizer
 import dev.onelenyk.laas.permissions.PermissionData
 import dev.onelenyk.laas.permissions.PermissionStatus
 import dev.onelenyk.laas.ui.coroutineScope

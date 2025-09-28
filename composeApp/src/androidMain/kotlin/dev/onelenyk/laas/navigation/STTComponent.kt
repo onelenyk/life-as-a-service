@@ -2,45 +2,43 @@ package dev.onelenyk.laas.navigation
 
 import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.value.Value
-import com.arkivanov.decompose.value.MutableValue
-import dev.onelenyk.laas.audio.BuiltInSTTRecognizer
+import com.arkivanov.essenty.lifecycle.doOnDestroy
+import dev.onelenyk.laas.audio.orchestrator.STTOrchestrator
+import dev.onelenyk.laas.audio.orchestrator.STTState
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
 interface STTComponent {
     val transcribedText: Value<String>
-    val isListening: Value<Boolean>
-    val speechInputMinimumLengthMillis: Long
+    val partialTranscribedText: Value<String>
+    val currentState: Value<STTState>
     fun startListening()
     fun stopListening()
 }
 
 class DefaultSTTComponent(
     componentContext: ComponentContext,
-    override val speechInputMinimumLengthMillis: Long = 1500L
 ) : STTComponent, ComponentContext by componentContext, KoinComponent {
 
-    private val builtInSTTRecognizer: BuiltInSTTRecognizer by inject()
+    private val sttOrchestrator: STTOrchestrator by inject()
 
-    override val transcribedText = MutableValue("")
-    override val isListening = MutableValue(false)
+    override val transcribedText: Value<String> = sttOrchestrator.transcribedText
+    override val partialTranscribedText: Value<String> = sttOrchestrator.partialTranscribedText
+    override val currentState: Value<STTState> = sttOrchestrator.currentState
 
     init {
-        builtInSTTRecognizer.setResultListener { text ->
-            transcribedText.value = text
-            isListening.value = false
+        sttOrchestrator.start()
+
+        lifecycle.doOnDestroy {
+            sttOrchestrator.destroy()
         }
     }
 
     override fun startListening() {
-        builtInSTTRecognizer.startListening(
-            language = "uk-UA",
-            speechInputMinimumLengthMillis = speechInputMinimumLengthMillis.toInt()
-        )
-        isListening.value = true
+        // Orchestrator handles this
     }
 
     override fun stopListening() {
-        builtInSTTRecognizer.stopListening()
+        // Orchestrator handles this
     }
 }

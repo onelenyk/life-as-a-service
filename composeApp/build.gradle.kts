@@ -34,10 +34,21 @@ kotlin {
             implementation(libs.decompose)
             implementation(libs.decompose.compose)
 
+            // Koin
+            implementation(libs.koin.core)
+            implementation(libs.koin.android)
+            implementation(libs.koin.androidx.compose)
+
             // Other
             implementation(libs.kotlinx.datetime)
             implementation(libs.kotlinx.serialization.core)
             implementation(libs.kotlinx.serialization.json)
+
+            implementation(project(":models"))
+
+            // Ktor for model downloading
+            implementation(libs.ktor.client.android)
+            implementation(libs.ktor.client.contentNegotiation)
         }
         commonMain.dependencies {
             implementation(compose.runtime)

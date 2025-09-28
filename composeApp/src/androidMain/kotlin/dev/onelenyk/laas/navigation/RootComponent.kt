@@ -12,7 +12,7 @@ import com.arkivanov.decompose.router.stack.childStack
 import com.arkivanov.decompose.router.stack.pop
 import com.arkivanov.decompose.router.stack.push
 import com.arkivanov.decompose.value.Value
-import dev.onelenyk.laas.audio.VoskRecognizer
+import dev.onelenyk.laas.audio.reco.VoskRecognizer
 import dev.onelenyk.laas.permissions.PermissionData
 import dev.onelenyk.laas.permissions.PermissionStatus
 import dev.onelenyk.laas.ui.screens.ModelManagementViewModel
@@ -95,7 +95,6 @@ class RootComponent(
     private fun sttComponent(componentContext: ComponentContext): STTComponent =
         DefaultSTTComponent(
             componentContext = componentContext,
-            speechInputMinimumLengthMillis = 1500L
         )
 
     fun hidePermissionsDialog() {

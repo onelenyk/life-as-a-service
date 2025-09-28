@@ -7,13 +7,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.arkivanov.decompose.extensions.compose.jetbrains.subscribeAsState
+import dev.onelenyk.laas.audio.orchestrator.STTState
 import dev.onelenyk.laas.navigation.STTComponent
 
 @Composable
 fun STTScreen(component: STTComponent) {
     val transcribedText by component.transcribedText.subscribeAsState()
-    val isListening by component.isListening.subscribeAsState()
-    val minSpeechLength = component.speechInputMinimumLengthMillis
+    val partialTranscribedText by component.partialTranscribedText.subscribeAsState()
+    val currentState by component.currentState.subscribeAsState()
 
     Column(
         modifier = Modifier
@@ -29,26 +30,23 @@ fun STTScreen(component: STTComponent) {
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Button(
-            onClick = {
-                if (!isListening) {
-                    component.startListening()
-                }
-            },
-            enabled = !isListening
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
         ) {
-            Text("Start Listening (Ukrainian)")
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Button(
-            onClick = {
-                component.stopListening()
-            },
-            enabled = isListening
-        ) {
-            Text("Stop Listening")
+            Column(
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Text("VAD Status", style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    when (currentState) {
+                        STTState.VAD_MONITORING -> "Monitoring for speech..."
+                        STTState.RECO_ACTIVE -> "Paused"
+                        STTState.RECO_FINISHED -> "Idle"
+                    }
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -61,7 +59,24 @@ fun STTScreen(component: STTComponent) {
             Column(
                 modifier = Modifier.padding(16.dp)
             ) {
-                Text("Transcribed Text:")
+                Text("Recognizer Status", style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    when (currentState) {
+                        STTState.VAD_MONITORING -> "Idle"
+                        STTState.RECO_ACTIVE -> "Listening..."
+                        STTState.RECO_FINISHED -> "Finished"
+                    }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Partial Text:")
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = partialTranscribedText,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Final Text:")
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = transcribedText,
@@ -69,9 +84,5 @@ fun STTScreen(component: STTComponent) {
                 )
             }
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text("Status: ${if (isListening) "Listening..." else "Idle"}")
     }
 }

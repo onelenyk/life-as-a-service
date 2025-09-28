@@ -1,4 +1,4 @@
-package dev.onelenyk.laas.audio
+package dev.onelenyk.laas.audio.buffer
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -8,7 +8,7 @@ import android.media.MediaRecorder
 import android.util.Log
 import dev.onelenyk.laas.permissions.PermissionData
 import dev.onelenyk.laas.permissions.PermissionStatus
-import kotlin.concurrent.thread
+import kotlinx.coroutines.*
 
 @SuppressLint("MissingPermission")
 class AudioRecorder(
@@ -18,8 +18,10 @@ class AudioRecorder(
 ) {
 
     private var audioRecord: AudioRecord? = null
+    @Volatile
     private var isRecording = false
-    private var recordingThread: Thread? = null
+    private val recordingScope = CoroutineScope(Dispatchers.IO)
+    private var recordingJob: Job? = null
 
     private val sampleRate = 16000
     private val channelConfig = AudioFormat.CHANNEL_IN_MONO
@@ -37,6 +39,11 @@ class AudioRecorder(
         }
 
         val bufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+        if (bufferSize == AudioRecord.ERROR || bufferSize == AudioRecord.ERROR_BAD_VALUE) {
+            Log.e("AudioRecorder", "AudioRecord.getMinBufferSize failed")
+            return
+        }
+
         audioRecord = AudioRecord(
             MediaRecorder.AudioSource.MIC,
             sampleRate,
@@ -45,18 +52,23 @@ class AudioRecorder(
             bufferSize
         )
 
-        audioRecord?.let {
-            it.startRecording()
-            isRecording = true
-            Log.d("AudioRecorder", "Recording started")
+        if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
+            Log.e("AudioRecorder", "AudioRecord initialization failed")
+            audioRecord?.release()
+            audioRecord = null
+            return
+        }
 
-            recordingThread = thread(start = true) {
-                while (isRecording) {
-                    val buffer = ByteArray(bufferSize)
-                    val readSize = it.read(buffer, 0, buffer.size)
-                    if (readSize > 0) {
-                        audioBuffer.add(buffer)
-                    }
+        audioRecord?.startRecording()
+        isRecording = true
+        Log.d("AudioRecorder", "Recording started")
+
+        recordingJob = recordingScope.launch {
+            val shortBuffer = ShortArray(bufferSize / 2) // Divide by 2 because 16-bit PCM uses 2 bytes per sample
+            while (isActive) {
+                val readSize = audioRecord?.read(shortBuffer, 0, shortBuffer.size) ?: 0
+                if (readSize > 0) {
+                    audioBuffer.write(shortBuffer.copyOf(readSize))
                 }
             }
         }
@@ -69,14 +81,18 @@ class AudioRecorder(
         }
 
         isRecording = false
-        recordingThread?.join()
-        recordingThread = null
+        recordingJob?.cancel()
+        recordingJob = null
 
         audioRecord?.let {
-            it.stop()
+            if (it.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                it.stop()
+            }
             it.release()
             audioRecord = null
             Log.d("AudioRecorder", "Recording stopped")
         }
     }
+
+    fun isRecording(): Boolean = isRecording
 }

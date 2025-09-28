@@ -1,5 +1,4 @@
 rootProject.name = "life-as-a-service"
-enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 pluginManagement {
     repositories {
@@ -16,5 +15,5 @@ dependencyResolutionManagement {
         maven { url = uri("https://jitpack.io") }
     }
 }
-
+include(":models")
 include(":composeApp")
