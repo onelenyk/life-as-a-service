@@ -5,16 +5,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.arkivanov.decompose.extensions.compose.jetbrains.subscribeAsState
-import dev.onelenyk.laas.audio.orchestrator.STTState
-import dev.onelenyk.laas.navigation.STTComponent
+import dev.onelenyk.laas.legacy.STTState
+import dev.onelenyk.laas.legacy.STTComponent
 
 @Composable
 fun STTScreen(component: STTComponent) {
     val transcribedText by component.transcribedText.subscribeAsState()
     val partialTranscribedText by component.partialTranscribedText.subscribeAsState()
     val currentState by component.currentState.subscribeAsState()
+    val rms by component.rmsLevel.subscribeAsState()
+    val vadRmsLevel by component.vadRmsLevel.subscribeAsState()
 
     Column(
         modifier = Modifier
@@ -68,6 +71,26 @@ fun STTScreen(component: STTComponent) {
                         STTState.RECO_FINISHED -> "Finished"
                     }
                 )
+                if (currentState == STTState.RECO_ACTIVE) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Audio Level:")
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val progress = maxOf(0f, minOf(1f, (rms + 30f) / 30f))
+                    LinearProgressIndicator(
+                        progress = progress,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp),
+                        color = if (rms > -10f) Color(0xFF4CAF50) else Color(0xFFFF9800),
+                        trackColor = Color.LightGray
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "RMS: ${maxOf(-30f, rms).toInt()} dB",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (rms > -10f) Color(0xFF4CAF50) else Color(0xFFFF0000)
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text("Partial Text:")
                 Spacer(modifier = Modifier.height(8.dp))
@@ -83,6 +106,12 @@ fun STTScreen(component: STTComponent) {
                     style = MaterialTheme.typography.bodyLarge
                 )
             }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Button(onClick = { component.navigateToHistory() }) {
+            Text("View History")
         }
     }
 }

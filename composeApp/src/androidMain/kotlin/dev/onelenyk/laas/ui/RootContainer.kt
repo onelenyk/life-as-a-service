@@ -16,6 +16,7 @@ import dev.onelenyk.laas.navigation.RootComponent
 import dev.onelenyk.laas.permissions.PermissionData
 import dev.onelenyk.laas.permissions.PermissionStatus
 import dev.onelenyk.laas.ui.components.PermissionDialog
+import dev.onelenyk.laas.ui.screens.HistoryScreen
 import dev.onelenyk.laas.ui.screens.MainScreen
 import dev.onelenyk.laas.ui.screens.SettingsScreen
 import dev.onelenyk.laas.ui.screens.STTScreen
@@ -33,6 +34,7 @@ fun RootContainer(component: RootComponent) {
             is RootComponent.Child.Main -> MainScreen(child.component)
             is RootComponent.Child.Settings -> SettingsScreen(child.component)
             is RootComponent.Child.STT -> STTScreen(child.component)
+            is RootComponent.Child.History -> HistoryScreen(child.component)
         }
     }
 

@@ -45,16 +45,14 @@ class TranscriptionService : Service() {
         // Initialize DI manually or use Koin if started
         database = AppDatabase.getDatabase(this)
         val dao = database.transcriptionDao()
-        repository = TranscriptionRepository(dao)
+        repository = TranscriptionRepository(database)
         permissionData = DefaultPermissionData()
         createNotificationChannel()
         audioBuffer = AudioBuffer(capacity = 16000 * 5)
         voskRecognizer = VoskRecognizer(this)
         voskRecognizer.setResultListener { result ->
             serviceScope.launch {
-                val timestamp = System.currentTimeMillis()
-                val transcription = Transcription(text = result, timestamp = timestamp)
-                repository.insert(transcription)
+                repository.insertTranscription(result)
             }
         }
         audioRecorder = AudioRecorder(this, audioBuffer, permissionData)

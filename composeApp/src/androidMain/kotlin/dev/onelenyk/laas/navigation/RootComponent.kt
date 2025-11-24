@@ -19,6 +19,8 @@ import dev.onelenyk.laas.ui.screens.ModelManagementViewModel
 import kotlinx.serialization.Serializable
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import dev.onelenyk.laas.legacy.STTComponent
+import dev.onelenyk.laas.legacy.DefaultSTTComponent
 
 class RootComponent(
     componentContext: ComponentContext,
@@ -36,6 +38,8 @@ class RootComponent(
 
     private val permissionData: PermissionData by inject()
     private val voskRecognizer: VoskRecognizer by inject()
+    private val voiceInteractionManager: dev.onelenyk.laas.audio.orchestrator.VoiceInteractionManager by inject()
+    private val transcriptionRepository: dev.onelenyk.laas.data.repository.TranscriptionRepository by inject()
 
     private val navigation = StackNavigation<Configuration>()
 
@@ -69,22 +73,23 @@ class RootComponent(
             is Configuration.Main -> Child.Main(mainComponent(context))
             is Configuration.Settings -> Child.Settings(settingsComponent(context))
             is Configuration.STT -> Child.STT(sttComponent(context))
+            is Configuration.History -> Child.History(historyComponent(context))
         }
 
     private fun mainComponent(componentContext: ComponentContext): MainComponent =
         DefaultMainComponent(
             componentContext = componentContext,
             permissionData = permissionData,
-            voskRecognizer = voskRecognizer,
+            voiceInteractionManager = voiceInteractionManager,
+            transcriptionRepository = transcriptionRepository,
             showPermissionDialog = {
                 dialogNavigation.activate(DialogsConfig.Permissions)
             },
             hidePermissionDialog = {
                 hidePermissionsDialog()
-            },
-            navigateToSettings = { navigation.push(Configuration.Settings) },
-            navigateToSTT = { navigation.push(Configuration.STT) }
+            }
         )
+
 
     private fun settingsComponent(componentContext: ComponentContext): SettingsComponent =
         DefaultSettingsComponent(
@@ -94,6 +99,12 @@ class RootComponent(
 
     private fun sttComponent(componentContext: ComponentContext): STTComponent =
         DefaultSTTComponent(
+            componentContext = componentContext,
+            onNavigateToHistory = { navigation.push(Configuration.History) }
+        )
+
+    private fun historyComponent(componentContext: ComponentContext): HistoryComponent =
+        DefaultHistoryComponent(
             componentContext = componentContext,
         )
 
@@ -105,6 +116,7 @@ class RootComponent(
         data class Main(val component: MainComponent) : Child()
         data class Settings(val component: SettingsComponent) : Child()
         data class STT(val component: STTComponent) : Child()
+        data class History(val component: HistoryComponent) : Child()
     }
 
     @Serializable
@@ -115,5 +127,7 @@ class RootComponent(
         data object Settings : Configuration()
         @Serializable
         data object STT : Configuration()
+        @Serializable
+        data object History : Configuration()
     }
 }

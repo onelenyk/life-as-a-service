@@ -11,5 +11,11 @@ interface TranscriptionDao {
     suspend fun insert(transcription: Transcription)
 
     @Query("SELECT * FROM transcriptions ORDER BY timestamp DESC")
-    fun getAll(): Flow<List<Transcription>>
+    fun getAllTranscriptions(): Flow<List<Transcription>>
+
+    @Query("DELETE FROM transcriptions WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM transcriptions")
+    suspend fun deleteAll()
 }

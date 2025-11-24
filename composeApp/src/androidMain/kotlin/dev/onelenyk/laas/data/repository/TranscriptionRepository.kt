@@ -1,13 +1,20 @@
 package dev.onelenyk.laas.data.repository
 
+import dev.onelenyk.laas.data.database.AppDatabase
 import dev.onelenyk.laas.data.database.Transcription
-import dev.onelenyk.laas.data.database.TranscriptionDao
 import kotlinx.coroutines.flow.Flow
 
-class TranscriptionRepository(private val transcriptionDao: TranscriptionDao) {
-    val allTranscriptions: Flow<List<Transcription>> = transcriptionDao.getAll()
+class TranscriptionRepository(private val database: AppDatabase) {
+    private val transcriptionDao = database.transcriptionDao()
 
-    suspend fun insert(transcription: Transcription) {
-        transcriptionDao.insert(transcription)
+    suspend fun insertTranscription(text: String, state: String = "SUCCESS") {
+        val entity = Transcription(text = text, state = state, timestamp = System.currentTimeMillis())
+        transcriptionDao.insert(entity)
+    }
+
+    fun getAllTranscriptions(): Flow<List<Transcription>> = transcriptionDao.getAllTranscriptions()
+
+    suspend fun deleteAll() {
+        transcriptionDao.deleteAll()
     }
 }

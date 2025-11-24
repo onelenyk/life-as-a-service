@@ -1,167 +1,135 @@
 package dev.onelenyk.laas.audio.reco
 
-import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.media.MediaRecorder
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class BuiltInSTTRecognizer(private val context: Context) : RecognitionListener {
+class BuiltInSTTRecognizer(private val context: Context) : STTRecognizer, RecognitionListener {
 
     private var speechRecognizer: SpeechRecognizer? = null
-    private var onResultListener: ((String) -> Unit)? = null
-    private var onPartialResultListener: ((String) -> Unit)? = null
-    private var onSpeechStartListener: (() -> Unit)? = null
-    private var onSpeechEndListener: (() -> Unit)? = null
-    private var onErrorListener: ((Int) -> Unit)? = null
+    private var resultListener: ((String) -> Unit)? = null
+    private var partialResultListener: ((String) -> Unit)? = null
+    private var errorListener: ((String) -> Unit)? = null
 
-    @Volatile
-    private var _isListening: Boolean = false
+    override val isStreamBased: Boolean = false
 
     init {
-        // SpeechRecognizer.createSpeechRecognizer must be called on the main thread
-        // We'll initialize it lazily or ensure it's called from the main thread when needed.
-        // For now, we'll keep it in init and assume init is called on main thread or handle it later.
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
-        speechRecognizer?.setRecognitionListener(this)
+        initRecognizer()
     }
 
-    fun setOnResultListener(listener: (String) -> Unit) {
-        onResultListener = listener
+    private fun initRecognizer() {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
+            speechRecognizer?.setRecognitionListener(this)
+        } else {
+            Log.e("BuiltInSTT", "Speech Recognition not available on this device")
+        }
     }
 
-    fun setOnPartialResultListener(listener: (String) -> Unit) {
-        onPartialResultListener = listener
+    override fun setResultListener(listener: (String) -> Unit) {
+        this.resultListener = listener
     }
 
-    fun setOnSpeechStartListener(listener: () -> Unit) {
-        onSpeechStartListener = listener
+    override fun setPartialResultListener(listener: (String) -> Unit) {
+        this.partialResultListener = listener
     }
 
-    fun setOnSpeechEndListener(listener: () -> Unit) {
-        onSpeechEndListener = listener
+    override fun setErrorListener(listener: (String) -> Unit) {
+        this.errorListener = listener
     }
 
-    fun setOnErrorListener(listener: (Int) -> Unit) {
-        onErrorListener = listener
-    }
+    override fun startRecognition(): Boolean {
+        if (speechRecognizer == null) {
+            initRecognizer()
+            if (speechRecognizer == null) return false
+        }
 
-    suspend fun startListening(
-        language: String = "uk-UA",
-        prompt: String? = null,
-        maxResults: Int = 1,
-        speechInputMinimumLengthMillis: Int = 5000,
-        speechInputCompleteSilenceLengthMillis: Int = 4000,
-        speechInputPossiblyCompleteSilenceLengthMillis: Int = 3000,
-        webSearchOnly: Boolean = false,
-        preferOffline: Boolean = false
-    ) = withContext(Dispatchers.Main) {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "uk-UA") // Default to Ukrainian as per project
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-
-            prompt?.let { putExtra(RecognizerIntent.EXTRA_PROMPT, it) }
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, maxResults)
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                speechInputMinimumLengthMillis
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                speechInputCompleteSilenceLengthMillis
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                speechInputPossiblyCompleteSilenceLengthMillis
-            )
-            putExtra(RecognizerIntent.EXTRA_WEB_SEARCH_ONLY, webSearchOnly)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
-        speechRecognizer?.startListening(intent)
-        _isListening = true
-        Log.d("BuiltInSTT", "Recognition started")
+
+        GlobalScope.launch(Dispatchers.Main) {
+            try {
+                speechRecognizer?.startListening(intent)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                errorListener?.invoke(e.message ?: "Start listening failed")
+            }
+        }
+        return true
     }
 
-    suspend fun stopListening() = withContext(Dispatchers.Main) {
-        speechRecognizer?.stopListening()
-        _isListening = false
-        Log.d("BuiltInSTT", "Recognition stopped")
+    override fun stopRecognition() {
+        GlobalScope.launch(Dispatchers.Main) {
+            speechRecognizer?.stopListening()
+        }
     }
 
-    fun isListening(): Boolean = _isListening
+    override fun acceptWaveForm(buffer: ShortArray) {
+        // No-op for Built-in recognizer (Exclusive Mic)
+    }
 
-    suspend fun destroy() = withContext(Dispatchers.Main) {
-        speechRecognizer?.destroy()
+    override fun destroy() {
+        GlobalScope.launch(Dispatchers.Main) {
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+        }
     }
 
     // RecognitionListener implementations
-    override fun onReadyForSpeech(params: Bundle?) {
-        Log.d("BuiltInSTT", "Ready for speech")
-    }
-
-    override fun onBeginningOfSpeech() {
-        Log.d("BuiltInSTT", "Beginning of speech")
-        onSpeechStartListener?.invoke()
-    }
-
+    override fun onReadyForSpeech(params: Bundle?) {}
+    override fun onBeginningOfSpeech() {}
     override fun onRmsChanged(rmsdB: Float) {}
-
     override fun onBufferReceived(buffer: ByteArray?) {}
-
-    override fun onEndOfSpeech() {
-        Log.d("BuiltInSTT", "End of speech")
-        onSpeechEndListener?.invoke()
-    }
+    override fun onEndOfSpeech() {}
 
     override fun onError(error: Int) {
         val errorMessage = getErrorText(error)
         Log.e("BuiltInSTT", "Error: $error - $errorMessage")
-        this._isListening = false
-        onErrorListener?.invoke(error)
-    }
-
-    private fun getErrorText(errorCode: Int): String {
-        val message: String
-        when (errorCode) {
-            SpeechRecognizer.ERROR_AUDIO -> message = "Audio recording error"
-            SpeechRecognizer.ERROR_CLIENT -> message = "Other client side errors"
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> message = "Insufficient permissions"
-            SpeechRecognizer.ERROR_NETWORK -> message = "Network related errors"
-            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> message = "Network operation timed out"
-            SpeechRecognizer.ERROR_NO_MATCH -> message = "No recognition result matched"
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> message =
-                "SpeechRecognizer service is currently busy"
-
-            SpeechRecognizer.ERROR_SERVER -> message = "Server side errors"
-            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> message = "No speech input"
-            else -> message = "Unknown speech recognition error"
-        }
-        return message
+        errorListener?.invoke(errorMessage)
     }
 
     override fun onResults(results: Bundle?) {
         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-        val text = matches?.getOrNull(0) ?: ""
-        onResultListener?.invoke(text)
-        Log.d("BuiltInSTT", "Final result: $text")
+        if (!matches.isNullOrEmpty()) {
+            resultListener?.invoke(matches[0])
+        }
     }
 
     override fun onPartialResults(partialResults: Bundle?) {
         val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-        val text = matches?.getOrNull(0) ?: ""
-        onPartialResultListener?.invoke(text)
-        Log.d("BuiltInSTT", "Partial result: $text")
+        if (!matches.isNullOrEmpty()) {
+            partialResultListener?.invoke(matches[0])
+        }
     }
 
     override fun onEvent(eventType: Int, params: Bundle?) {}
+
+    private fun getErrorText(errorCode: Int): String {
+        return when (errorCode) {
+            SpeechRecognizer.ERROR_AUDIO -> "Audio recording error"
+            SpeechRecognizer.ERROR_CLIENT -> "Client side error"
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Insufficient permissions"
+            SpeechRecognizer.ERROR_NETWORK -> "Network error"
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network timeout"
+            SpeechRecognizer.ERROR_NO_MATCH -> "No match"
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Recognizer busy"
+            SpeechRecognizer.ERROR_SERVER -> "Server error"
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech input"
+            else -> "Unknown error"
+        }
+    }
 }

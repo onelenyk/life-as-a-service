@@ -1,9 +1,10 @@
 package dev.onelenyk.laas.data.database
 
-import android.content.Context
 import androidx.room.Database
-import androidx.room.Room
 import androidx.room.RoomDatabase
+import android.content.Context
+import androidx.room.Room
+import androidx.room.TypeConverters
 
 @Database(entities = [Transcription::class], version = 1, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {

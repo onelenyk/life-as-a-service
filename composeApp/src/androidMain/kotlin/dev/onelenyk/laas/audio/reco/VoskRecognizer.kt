@@ -1,6 +1,5 @@
 package dev.onelenyk.laas.audio.reco
 
-import android.app.Application
 import android.content.Context
 import org.vosk.LibVosk
 import org.vosk.LogLevel
@@ -11,20 +10,32 @@ import org.vosk.android.SpeechStreamService
 import org.vosk.android.StorageService
 import java.io.IOException
 
-class VoskRecognizer(private val applicationContext: Context) : RecognitionListener {
+class VoskRecognizer(private val applicationContext: Context) : STTRecognizer, RecognitionListener {
 
     private var model: org.vosk.Model? = null
     private var speechService: SpeechService? = null
-    private var speechStreamService: SpeechStreamService? = null
+    private var recognizer: Recognizer? = null
     private var resultListener: ((String) -> Unit)? = null
+    private var partialResultListener: ((String) -> Unit)? = null
+    private var errorListener: ((String) -> Unit)? = null
+
+    override val isStreamBased: Boolean = true
 
     init {
         LibVosk.setLogLevel(LogLevel.INFO)
         initModel()
     }
 
-    fun setResultListener(listener: (String) -> Unit) {
+    override fun setResultListener(listener: (String) -> Unit) {
         this.resultListener = listener
+    }
+
+    override fun setPartialResultListener(listener: (String) -> Unit) {
+        this.partialResultListener = listener
+    }
+
+    override fun setErrorListener(listener: (String) -> Unit) {
+        this.errorListener = listener
     }
 
     private fun initModel() {
@@ -38,6 +49,7 @@ class VoskRecognizer(private val applicationContext: Context) : RecognitionListe
             "model",
             { unpackedModel -> model = unpackedModel }) { exception ->
             exception.printStackTrace()
+            errorListener?.invoke(exception.message ?: "Model unpack error")
         }
     }
 
@@ -54,49 +66,47 @@ class VoskRecognizer(private val applicationContext: Context) : RecognitionListe
         }
     }
 
-    fun startRecognition() {
-        if (model == null) {
-            // Model not ready, handle this case
-            return
-        }
+    // --- Stream Mode (Push Audio) ---
+    override fun startRecognition(): Boolean {
+        if (model == null) return false
         try {
-            val rec = Recognizer(model, 16000.0f)
-            speechService = SpeechService(rec, 16000.0f)
-            speechService?.startListening(this)
+            recognizer = Recognizer(model, 16000.0f)
+            return true
         } catch (e: IOException) {
             e.printStackTrace()
+            errorListener?.invoke(e.message ?: "Recognizer init error")
+            return false
         }
     }
 
-    fun stopRecognition() {
-        speechService?.stop()
-        speechService = null
+    override fun acceptWaveForm(buffer: ShortArray) {
+        recognizer?.let { rec ->
+            if (rec.acceptWaveForm(buffer, buffer.size)) {
+                resultListener?.invoke(rec.result)
+            } else {
+                partialResultListener?.invoke(rec.partialResult)
+            }
+        }
     }
 
-    fun destroy() {
-        speechService?.stop();
-        speechService?.shutdown();
-
-        speechStreamService?.stop()
+    override fun stopRecognition() {
+        recognizer?.let { rec ->
+            resultListener?.invoke(rec.finalResult)
+        }
+        recognizer?.close()
+        recognizer = null
     }
 
-    override fun onResult(hypothesis: String?) {
-        hypothesis?.let { resultListener?.invoke(it) }
+    override fun destroy() {
+        stopRecognition()
+        speechService?.shutdown()
+        model?.close()
     }
 
-    override fun onPartialResult(hypothesis: String?) {
-        hypothesis?.let { resultListener?.invoke(it) }
-    }
-
-    override fun onFinalResult(hypothesis: String?) {
-        hypothesis?.let { resultListener?.invoke(it) }
-    }
-
-    override fun onError(exception: Exception?) {
-        exception?.printStackTrace()
-    }
-
-    override fun onTimeout() {
-        // Handle timeout
-    }
+    // Legacy RecognitionListener methods (unused in Stream mode but kept for interface)
+    override fun onResult(hypothesis: String?) {}
+    override fun onPartialResult(hypothesis: String?) {}
+    override fun onFinalResult(hypothesis: String?) {}
+    override fun onError(exception: Exception?) {}
+    override fun onTimeout() {}
 }

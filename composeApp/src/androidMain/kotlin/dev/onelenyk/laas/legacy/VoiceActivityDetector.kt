@@ -1,13 +1,18 @@
-package dev.onelenyk.laas.audio.vad
+package dev.onelenyk.laas.legacy
 
 import android.util.Log
 import dev.onelenyk.laas.audio.buffer.AudioBuffer
 import kotlinx.coroutines.*
 
+/**
+ * DEPRECATED: Replaced with android-vad WebRTC library integration in VADController.kt for improved reliability, accuracy, and frame-based processing.
+ * This simple energy-based VAD has been superseded. Kept for historical reference.
+ */
 class VoiceActivityDetector(
     private val audioBuffer: AudioBuffer,
     var onSpeechDetected: () -> Unit,
     var onSilenceDetected: () -> Unit,
+    var onRmsChanged: ((Float) -> Unit)? = null,
     private val threshold: Short = 1000, // Adjust this threshold based on your audio environment
     private val silenceDurationMillis: Long = 1000, // How long to wait for silence before triggering onSilenceDetected
     private val sampleRate: Int = 16000
@@ -71,7 +76,9 @@ class VoiceActivityDetector(
         for (sample in audioData) {
             sumOfSquares += sample.toLong() * sample.toLong()
         }
-        val rms = Math.sqrt(sumOfSquares.toDouble() / audioData.size).toInt()
+        val rms = Math.sqrt(sumOfSquares.toDouble() / audioData.size).toFloat()
+        val rmsDb = if (rms > 0) 20 * Math.log10(rms.toDouble()).toFloat() else 0f
+        onRmsChanged?.invoke(rmsDb)
         return rms > threshold
     }
 }

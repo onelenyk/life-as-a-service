@@ -1,0 +1,121 @@
+> Task :composeApp:preBuild UP-TO-DATE
+> Task :composeApp:preDebugBuild UP-TO-DATE
+> Task :composeApp:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :composeApp:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :composeApp:generateComposeResClass UP-TO-DATE
+> Task :composeApp:convertXmlValueResourcesForAndroidDebug NO-SOURCE
+> Task :composeApp:copyNonXmlValueResourcesForAndroidDebug NO-SOURCE
+> Task :composeApp:prepareComposeResourcesTaskForAndroidDebug NO-SOURCE
+> Task :composeApp:generateResourceAccessorsForAndroidDebug NO-SOURCE
+> Task :composeApp:convertXmlValueResourcesForAndroidMain NO-SOURCE
+> Task :composeApp:copyNonXmlValueResourcesForAndroidMain UP-TO-DATE
+> Task :composeApp:prepareComposeResourcesTaskForAndroidMain UP-TO-DATE
+> Task :composeApp:generateResourceAccessorsForAndroidMain UP-TO-DATE
+> Task :composeApp:convertXmlValueResourcesForCommonMain NO-SOURCE
+> Task :composeApp:copyNonXmlValueResourcesForCommonMain NO-SOURCE
+> Task :composeApp:prepareComposeResourcesTaskForCommonMain NO-SOURCE
+> Task :composeApp:generateResourceAccessorsForCommonMain NO-SOURCE
+> Task :models:genUUID
+> Task :models:preBuild
+> Task :models:preDebugBuild
+> Task :models:writeDebugAarMetadata UP-TO-DATE
+> Task :composeApp:checkDebugAarMetadata UP-TO-DATE
+> Task :composeApp:generateDebugResValues UP-TO-DATE
+> Task :models:generateDebugResValues UP-TO-DATE
+> Task :models:generateDebugResources UP-TO-DATE
+> Task :models:packageDebugResources UP-TO-DATE
+> Task :composeApp:mapDebugSourceSetPaths UP-TO-DATE
+> Task :composeApp:generateDebugResources UP-TO-DATE
+> Task :composeApp:mergeDebugResources UP-TO-DATE
+> Task :composeApp:packageDebugResources UP-TO-DATE
+> Task :composeApp:parseDebugLocalResources UP-TO-DATE
+> Task :composeApp:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :composeApp:extractDeepLinksDebug UP-TO-DATE
+> Task :models:extractDeepLinksDebug UP-TO-DATE
+> Task :models:processDebugManifest UP-TO-DATE
+> Task :composeApp:processDebugMainManifest UP-TO-DATE
+> Task :composeApp:processDebugManifest UP-TO-DATE
+> Task :composeApp:processDebugManifestForPackage UP-TO-DATE
+> Task :models:compileDebugLibraryResources UP-TO-DATE
+> Task :models:parseDebugLocalResources UP-TO-DATE
+> Task :models:generateDebugRFile UP-TO-DATE
+> Task :composeApp:processDebugResources UP-TO-DATE
+> Task :models:javaPreCompileDebug UP-TO-DATE
+> Task :models:compileDebugJavaWithJavac NO-SOURCE
+> Task :models:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :composeApp:kspDebugKotlinAndroid UP-TO-DATE
+> Task :composeApp:javaPreCompileDebug UP-TO-DATE
+> Task :composeApp:mergeDebugShaders UP-TO-DATE
+> Task :composeApp:compileDebugShaders NO-SOURCE
+> Task :composeApp:androidDebugAssetsCopyHierarchicalMultiplatformResources UP-TO-DATE
+> Task :composeApp:debugAssetsCopyForAGP NO-SOURCE
+> Task :composeApp:generateDebugAssets UP-TO-DATE
+> Task :models:mergeDebugShaders UP-TO-DATE
+> Task :models:compileDebugShaders NO-SOURCE
+> Task :models:generateDebugAssets UP-TO-DATE
+> Task :models:packageDebugAssets
+> Task :composeApp:mergeDebugAssets
+> Task :composeApp:androidDebugResourcesCopyHierarchicalMultiplatformResources UP-TO-DATE
+> Task :composeApp:compressDebugAssets
+> Task :models:processDebugJavaRes NO-SOURCE
+> Task :composeApp:checkDebugDuplicateClasses UP-TO-DATE
+> Task :composeApp:desugarDebugFileDependencies UP-TO-DATE
+> Task :composeApp:mergeDebugStartupProfile UP-TO-DATE
+> Task :composeApp:mergeExtDexDebug UP-TO-DATE
+> Task :models:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :composeApp:mergeDebugJniLibFolders UP-TO-DATE
+> Task :models:mergeDebugJniLibFolders UP-TO-DATE
+> Task :composeApp:mergeLibDexDebug UP-TO-DATE
+> Task :models:mergeDebugNativeLibs NO-SOURCE
+> Task :models:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :composeApp:mergeDebugNativeLibs UP-TO-DATE
+> Task :composeApp:stripDebugDebugSymbols UP-TO-DATE
+> Task :composeApp:validateSigningDebug UP-TO-DATE
+> Task :composeApp:writeDebugAppMetadata UP-TO-DATE
+> Task :composeApp:writeDebugSigningConfigVersions UP-TO-DATE
+> Task :models:stripDebugDebugSymbols NO-SOURCE
+> Task :models:copyDebugJniLibsProjectAndLocalJars UP-TO-DATE
+> Task :models:extractDebugAnnotations UP-TO-DATE
+> Task :models:extractDeepLinksForAarDebug UP-TO-DATE
+> Task :models:mergeDebugGeneratedProguardFiles UP-TO-DATE
+> Task :models:mergeDebugConsumerProguardFiles UP-TO-DATE
+> Task :models:prepareDebugArtProfile UP-TO-DATE
+> Task :models:prepareLintJarForPublish UP-TO-DATE
+> Task :models:mergeDebugJavaResource UP-TO-DATE
+> Task :models:syncDebugLibJars UP-TO-DATE
+
+> Task :composeApp:compileDebugKotlinAndroid FAILED
+e: file:///Users/lenyk/projects/Android/life-as-a-service/composeApp/src/androidMain/kotlin/dev/onelenyk/laas/legacy/STTOrchestrator.kt:53:30 Unresolved reference 'setOnResultListener'.
+e: file:///Users/lenyk/projects/Android/life-as-a-service/composeApp/src/androidMain/kotlin/dev/onelenyk/laas/legacy/STTOrchestrator.kt:53:52 Cannot infer type for this parameter. Specify it explicitly.
+e: file:///Users/lenyk/projects/Android/life-as-a-service/composeApp/src/androidMain/kotlin/dev/onelenyk/laas/legacy/STTOrchestrator.kt:69:30 Unresolved reference 'setOnPartialResultListener'.
+e: file:///Users/lenyk/projects/Android/life-as-a-service/composeApp/src/androidMain/kotlin/dev/onelenyk/laas/legacy/STTOrchestrator.kt:69:59 Cannot infer type for this parameter. Specify it explicitly.
+e: file:///Users/lenyk/projects/Android/life-as-a-service/composeApp/src/androidMain/kotlin/dev/onelenyk/laas/legacy/STTOrchestrator.kt:74:30 Unresolved reference 'setOnRmsChangedListener'.
+e: file:///Users/lenyk/projects/Android/life-as-a-service/composeApp/src/androidMain/kotlin/dev/onelenyk/laas/legacy/STTOrchestrator.kt:74:56 Cannot infer type for this parameter. Specify it explicitly.
+e: file:///Users/lenyk/projects/Android/life-as-a-service/composeApp/src/androidMain/kotlin/dev/onelenyk/laas/legacy/STTOrchestrator.kt:78:30 Unresolved reference 'setOnErrorListener'.
+e: file:///Users/lenyk/projects/Android/life-as-a-service/composeApp/src/androidMain/kotlin/dev/onelenyk/laas/legacy/STTOrchestrator.kt:88:34 Unresolved reference 'setOnSpeechEndListener'.
+
+> Task :models:bundleDebugAar
+
+[Incubating] Problems report is available at: file:///Users/lenyk/projects/Android/life-as-a-service/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':composeApp:compileDebugKotlinAndroid'.
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to generate a Build Scan (Powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.1.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 9s
+63 actionable tasks: 6 executed, 57 up-to-date

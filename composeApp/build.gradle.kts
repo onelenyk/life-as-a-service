@@ -8,6 +8,8 @@ plugins {
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.ksp)
     alias(libs.plugins.kotlinx.serialization)
+
+    id("androidx.room") version "2.6.1" apply false
 }
 
 kotlin {
@@ -45,6 +47,7 @@ kotlin {
             implementation(libs.kotlinx.serialization.json)
 
             implementation(project(":models"))
+implementation("com.github.gkonovalov.android-vad:webrtc:2.0.10")
 
             // Ktor for model downloading
             implementation(libs.ktor.client.android)
@@ -76,6 +79,10 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
+
+        ksp {
+            arg("room.schemaLocation", "$projectDir/schemas")
+        }
     }
     packaging {
         resources {
@@ -98,4 +105,5 @@ android {
 
 dependencies {
     debugImplementation(compose.uiTooling)
+    add("kspAndroid", libs.room.compiler)
 }

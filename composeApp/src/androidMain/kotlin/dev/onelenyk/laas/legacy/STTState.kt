@@ -1,4 +1,4 @@
-package dev.onelenyk.laas.audio.orchestrator
+package dev.onelenyk.laas.legacy
 
 enum class STTState {
     VAD_MONITORING,
