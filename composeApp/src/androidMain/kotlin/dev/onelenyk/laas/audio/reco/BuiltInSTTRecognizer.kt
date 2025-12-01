@@ -47,6 +47,10 @@ class BuiltInSTTRecognizer(private val context: Context) : STTRecognizer, Recogn
         this.errorListener = listener
     }
 
+    override fun setModelLoadingProgressListener(listener: ((Float, String) -> Unit)?) {
+
+    }
+
     override fun startRecognition(): Boolean {
         if (speechRecognizer == null) {
             initRecognizer()

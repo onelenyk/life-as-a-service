@@ -1,6 +1,6 @@
 [versions]
 android-gradle-plugin = "8.5.0"
-android-minSdk = "24"
+android-minSdk = "33"
 android-compileSdk = "34"
 android-targetSdk = "34"
 androidx-activity = "1.9.0"
@@ -20,10 +20,14 @@ espressoCore = "3.7.0"
 appcompat = "1.7.1"
 material = "1.12.0"
 ktor = "2.3.4"
+whisperkit = "0.3.3"
 
 [libraries]
 ktor-client-android = { module = "io.ktor:ktor-client-android", version.ref = "ktor" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 ktor-client-contentNegotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
+ktor-client-websockets = { module = "io.ktor:ktor-client-websockets", version.ref = "ktor" }
+ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
 koin-core = { module = "io.insert-koin:koin-core", version.ref = "koin" }
 koin-android = { module = "io.insert-koin:koin-android", version.ref = "koin" }
 koin-androidx-compose = { module = "io.insert-koin:koin-androidx-compose", version.ref = "koin" }
@@ -45,6 +49,7 @@ androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "j
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espressoCore" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
+whisperkit = { module = "com.argmaxinc:whisperkit", version.ref = "whisperkit" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "android-gradle-plugin" }

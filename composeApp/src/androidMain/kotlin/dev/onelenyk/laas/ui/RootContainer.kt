@@ -20,6 +20,9 @@ import dev.onelenyk.laas.ui.screens.HistoryScreen
 import dev.onelenyk.laas.ui.screens.MainScreen
 import dev.onelenyk.laas.ui.screens.SettingsScreen
 import dev.onelenyk.laas.ui.screens.STTScreen
+import dev.onelenyk.laas.ui.screens.VoskModelSetupScreen
+import dev.onelenyk.laas.ui.screens.BackendSetupScreen
+import androidx.compose.runtime.collectAsState
 import org.koin.compose.koinInject
 
 @Composable
@@ -35,6 +38,24 @@ fun RootContainer(component: RootComponent) {
             is RootComponent.Child.Settings -> SettingsScreen(child.component)
             is RootComponent.Child.STT -> STTScreen(child.component)
             is RootComponent.Child.History -> HistoryScreen(child.component)
+            is RootComponent.Child.VoskModelSetup -> {
+                val modelStates by child.component.modelStates.collectAsState()
+                val activeModelId by child.component.activeModelId.collectAsState()
+                VoskModelSetupScreen(
+                    modelStates = modelStates,
+                    activeModelId = activeModelId,
+                    onDownloadModel = child.component::downloadModel,
+                    onActivateModel = child.component::activateModel,
+                    onDeleteModel = child.component::deleteModel,
+                    onBack = child.component::onBack
+                )
+            }
+            is RootComponent.Child.BackendSetup -> {
+                BackendSetupScreen(
+                    viewModel = child.component.getViewModel(),
+                    onBack = child.component::onBack
+                )
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 package dev.onelenyk.laas.audio.reco
 
 import android.content.Context
+import android.util.Log
 import org.vosk.LibVosk
 import org.vosk.LogLevel
 import org.vosk.Recognizer
@@ -8,6 +9,8 @@ import org.vosk.android.RecognitionListener
 import org.vosk.android.SpeechService
 import org.vosk.android.SpeechStreamService
 import org.vosk.android.StorageService
+import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 
 class VoskRecognizer(private val applicationContext: Context) : STTRecognizer, RecognitionListener {
@@ -23,6 +26,7 @@ class VoskRecognizer(private val applicationContext: Context) : STTRecognizer, R
 
     init {
         LibVosk.setLogLevel(LogLevel.INFO)
+        Log.d("VoskRecognizer", "Initializing VoskRecognizer")
         initModel()
     }
 
@@ -38,7 +42,11 @@ class VoskRecognizer(private val applicationContext: Context) : STTRecognizer, R
         this.errorListener = listener
     }
 
+    override fun setModelLoadingProgressListener(listener: ((Float, String) -> Unit)?) {
+    }
+
     private fun initModel() {
+        Log.d("VoskRecognizer", "Loading asset model")
         loadAssetModel()
     }
 
@@ -47,13 +55,33 @@ class VoskRecognizer(private val applicationContext: Context) : STTRecognizer, R
             applicationContext,
             "uk-model-sm",
             "model",
-            { unpackedModel -> model = unpackedModel }) { exception ->
+            { unpackedModel -> 
+                model = unpackedModel
+                Log.d("VoskRecognizer", "Model loaded successfully from assets")
+            }) { exception ->
+            Log.e("VoskRecognizer", "Failed to load model from assets", exception)
             exception.printStackTrace()
             errorListener?.invoke(exception.message ?: "Model unpack error")
         }
     }
 
     fun loadModelFromPath(path: String?, onSuccess: () -> Unit, onError: (Exception) -> Unit) {
+        if (path.isNullOrBlank()) {
+            val ex = IllegalArgumentException("Model path is null or blank")
+            onError(ex)
+            return
+        }
+
+        val dir = File(path)
+        if (!dir.exists() || !dir.isDirectory) {
+            val ex = IOException("Model directory not found or not a directory: $path")
+            Log.e("VoskRecognizer", ex.message ?: "Invalid model directory")
+            onError(ex)
+            return
+        }
+
+        Log.d("VoskRecognizer", "Loading model from path: $path, children=${dir.list()?.joinToString()}" )
+
         stopRecognition()
         model?.close()
 
@@ -82,19 +110,45 @@ class VoskRecognizer(private val applicationContext: Context) : STTRecognizer, R
     override fun acceptWaveForm(buffer: ShortArray) {
         recognizer?.let { rec ->
             if (rec.acceptWaveForm(buffer, buffer.size)) {
-                resultListener?.invoke(rec.result)
+                val jsonResult = rec.result
+                val text = parseVoskJson(jsonResult)
+                Log.d("VoskRecognizer", "Final result: $text")
+                resultListener?.invoke(text)
             } else {
-                partialResultListener?.invoke(rec.partialResult)
+                val jsonPartial = rec.partialResult
+                val text = parseVoskJson(jsonPartial)
+                if (text.isNotEmpty()) {
+                    partialResultListener?.invoke(text)
+                }
             }
         }
     }
 
     override fun stopRecognition() {
         recognizer?.let { rec ->
-            resultListener?.invoke(rec.finalResult)
+            val jsonResult = rec.finalResult
+            val text = parseVoskJson(jsonResult)
+            Log.d("VoskRecognizer", "Final result on stop: $text")
+            if (text.isNotEmpty()) {
+                resultListener?.invoke(text)
+            }
         }
         recognizer?.close()
         recognizer = null
+    }
+
+    private fun parseVoskJson(json: String): String {
+        return try {
+            val jsonObject = JSONObject(json)
+            if (jsonObject.has("text")) {
+                jsonObject.optString("text", "")
+            } else {
+                jsonObject.optString("partial", "")
+            }
+        } catch (e: Exception) {
+            Log.e("VoskRecognizer", "Failed to parse JSON: $json", e)
+            ""
+        }
     }
 
     override fun destroy() {

@@ -24,4 +24,5 @@ interface STTRecognizer {
     fun setResultListener(listener: (String) -> Unit)
     fun setPartialResultListener(listener: (String) -> Unit)
     fun setErrorListener(listener: (String) -> Unit)
+    fun setModelLoadingProgressListener(listener: ((Float, String) -> Unit)?)
 }

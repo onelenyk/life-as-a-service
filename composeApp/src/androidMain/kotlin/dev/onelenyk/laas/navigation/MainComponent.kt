@@ -19,6 +19,8 @@ interface MainComponent {
     
     fun onMicButtonClick()
     fun onClearHistoryClick()
+    fun onModelSetupClick()
+    fun onBackendSetupClick()
 
     data class Model(
         val currentText: String,
@@ -26,7 +28,9 @@ interface MainComponent {
         val voiceState: VoiceInteractionState,
         val rmsDb: Float,
         val vadRmsDb: Float,
-        val permissionStatus: PermissionStatus
+        val permissionStatus: PermissionStatus,
+        val modelLoadingFraction: Float,
+        val modelLoadingMessage: String
     )
 }
 
@@ -38,9 +42,15 @@ class DefaultMainComponent(
     private val transcriptionRepository: TranscriptionRepository,
     private val showPermissionDialog: (PermissionStatus) -> Unit,
     private val hidePermissionDialog: () -> Unit,
+    private val onNavigateToModelSetup: () -> Unit,
+    private val onNavigateToBackendSetup: () -> Unit
 ) : MainComponent, ComponentContext by componentContext {
 
     private val scope = coroutineScope
+
+    // Buffer for the latest non-empty transcription during a recognition session.
+    // We persist it to history once when recognition completes.
+    private var pendingTranscription: String? = null
 
     private val _model = MutableValue(
         MainComponent.Model(
@@ -49,7 +59,9 @@ class DefaultMainComponent(
             voiceState = VoiceInteractionState.IDLE,
             rmsDb = 0f,
             vadRmsDb = 0f,
-            permissionStatus = permissionData.permissionStatus.value
+            permissionStatus = permissionData.permissionStatus.value,
+            modelLoadingFraction = 0f,
+            modelLoadingMessage = ""
         )
     )
     override val model: Value<MainComponent.Model> = _model
@@ -66,22 +78,42 @@ class DefaultMainComponent(
         // Listen to voice state changes (Decompose Value)
         voiceInteractionManager.state.subscribe { state ->
             _model.update { it.copy(voiceState = state) }
+
+            // When we leave RECOGNIZING (back to LISTENING or IDLE),
+            // persist the last buffered non-empty transcription once.
+            if (state == VoiceInteractionState.LISTENING || state == VoiceInteractionState.IDLE) {
+                val textToSave = pendingTranscription?.trim()
+                if (!textToSave.isNullOrEmpty()) {
+                    scope.launch {
+                        transcriptionRepository.insertTranscription(textToSave)
+                    }
+                    pendingTranscription = null
+                }
+            }
         }
 
         // Listen to transcription updates (Decompose Value)
         voiceInteractionManager.transcription.subscribe { text ->
-            if (text.isNotEmpty()) {
-                _model.update { it.copy(currentText = text) }
-                // Save to repository (history will update automatically via Flow)
-                scope.launch {
-                    transcriptionRepository.insertTranscription(text)
-                }
+            val trimmed = text.trim()
+            if (trimmed.isNotEmpty()) {
+                _model.update { it.copy(currentText = trimmed) }
+                // Buffer the latest non-empty text; it will be stored once when
+                // recognition completes (see voiceInteractionManager.state listener).
+                pendingTranscription = trimmed
             }
         }
 
         // Listen to RMS levels (Decompose Value)
         voiceInteractionManager.rmsDb.subscribe { rms ->
             _model.update { it.copy(rmsDb = rms) }
+        }
+
+        // Listen to model loading progress (Decompose Values)
+        voiceInteractionManager.modelLoadingFraction.subscribe { fraction ->
+            _model.update { it.copy(modelLoadingFraction = fraction) }
+        }
+        voiceInteractionManager.modelLoadingMessage.subscribe { message ->
+            _model.update { it.copy(modelLoadingMessage = message) }
         }
         
         // Listen to history changes
@@ -120,5 +152,13 @@ class DefaultMainComponent(
             transcriptionRepository.deleteAll()
             _model.update { it.copy(transcriptionHistory = emptyList(), currentText = "") }
         }
+    }
+
+    override fun onModelSetupClick() {
+        onNavigateToModelSetup()
+    }
+
+    override fun onBackendSetupClick() {
+        onNavigateToBackendSetup()
     }
 }

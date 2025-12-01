@@ -16,11 +16,15 @@ import dev.onelenyk.laas.audio.reco.VoskRecognizer
 import dev.onelenyk.laas.permissions.PermissionData
 import dev.onelenyk.laas.permissions.PermissionStatus
 import dev.onelenyk.laas.ui.screens.ModelManagementViewModel
+import dev.onelenyk.laas.ui.screens.VoskModelSetupViewModel
+import dev.onelenyk.laas.ui.screens.BackendSetupViewModel
 import kotlinx.serialization.Serializable
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import dev.onelenyk.laas.legacy.STTComponent
 import dev.onelenyk.laas.legacy.DefaultSTTComponent
+import dev.onelenyk.laas.navigation.BackendSetupComponent
+import dev.onelenyk.laas.navigation.DefaultBackendSetupComponent
 
 class RootComponent(
     componentContext: ComponentContext,
@@ -40,6 +44,8 @@ class RootComponent(
     private val voskRecognizer: VoskRecognizer by inject()
     private val voiceInteractionManager: dev.onelenyk.laas.audio.orchestrator.VoiceInteractionManager by inject()
     private val transcriptionRepository: dev.onelenyk.laas.data.repository.TranscriptionRepository by inject()
+    private val voskModelSetupViewModel: dev.onelenyk.laas.ui.screens.VoskModelSetupViewModel by inject()
+    private val backendSetupViewModel: dev.onelenyk.laas.ui.screens.BackendSetupViewModel by inject()
 
     private val navigation = StackNavigation<Configuration>()
 
@@ -74,6 +80,8 @@ class RootComponent(
             is Configuration.Settings -> Child.Settings(settingsComponent(context))
             is Configuration.STT -> Child.STT(sttComponent(context))
             is Configuration.History -> Child.History(historyComponent(context))
+            is Configuration.VoskModelSetup -> Child.VoskModelSetup(voskModelSetupComponent(context))
+            is Configuration.BackendSetup -> Child.BackendSetup(backendSetupComponent(context))
         }
 
     private fun mainComponent(componentContext: ComponentContext): MainComponent =
@@ -87,6 +95,12 @@ class RootComponent(
             },
             hidePermissionDialog = {
                 hidePermissionsDialog()
+            },
+            onNavigateToModelSetup = {
+                navigateToVoskModelSetup()
+            },
+            onNavigateToBackendSetup = {
+                navigateToBackendSetup()
             }
         )
 
@@ -108,6 +122,28 @@ class RootComponent(
             componentContext = componentContext,
         )
 
+    private fun voskModelSetupComponent(componentContext: ComponentContext): VoskModelSetupComponent =
+        DefaultVoskModelSetupComponent(
+            componentContext = componentContext,
+            voskModelSetupViewModel = voskModelSetupViewModel,
+            onBackClicked = { navigation.pop() }
+        )
+
+    private fun backendSetupComponent(componentContext: ComponentContext): BackendSetupComponent =
+        DefaultBackendSetupComponent(
+            componentContext = componentContext,
+            backendSetupViewModel = backendSetupViewModel,
+            goBack = { navigation.pop() }
+        )
+
+    fun navigateToVoskModelSetup() {
+        navigation.push(Configuration.VoskModelSetup)
+    }
+
+    fun navigateToBackendSetup() {
+        navigation.push(Configuration.BackendSetup)
+    }
+
     fun hidePermissionsDialog() {
         dialogNavigation.dismiss()
     }
@@ -117,6 +153,8 @@ class RootComponent(
         data class Settings(val component: SettingsComponent) : Child()
         data class STT(val component: STTComponent) : Child()
         data class History(val component: HistoryComponent) : Child()
+        data class VoskModelSetup(val component: VoskModelSetupComponent) : Child()
+        data class BackendSetup(val component: BackendSetupComponent) : Child()
     }
 
     @Serializable
@@ -129,5 +167,9 @@ class RootComponent(
         data object STT : Configuration()
         @Serializable
         data object History : Configuration()
+        @Serializable
+        data object VoskModelSetup : Configuration()
+        @Serializable
+        data object BackendSetup : Configuration()
     }
 }

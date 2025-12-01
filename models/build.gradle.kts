@@ -6,10 +6,10 @@ plugins {
 
 android {
     namespace = "dev.onelenyk.laas.models"
-    compileSdk = 33
+    compileSdk = 36
     defaultConfig {
-        minSdk = 21
-        targetSdk = 33
+        minSdk = 33
+        targetSdk = 36
     }
     buildFeatures {
         buildConfig = false

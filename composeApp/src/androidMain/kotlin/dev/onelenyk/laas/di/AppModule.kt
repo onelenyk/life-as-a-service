@@ -1,15 +1,26 @@
 package dev.onelenyk.laas.di
 
-import dev.onelenyk.laas.audio.reco.VoskRecognizer
 import dev.onelenyk.laas.data.model.ModelDownloader
 import dev.onelenyk.laas.data.model.ModelManager
+import dev.onelenyk.laas.data.model.KtorModelDownloader
 import dev.onelenyk.laas.permissions.DefaultPermissionData
 import dev.onelenyk.laas.permissions.PermissionData
 import dev.onelenyk.laas.ui.screens.ModelManagementViewModel
+import dev.onelenyk.laas.ui.screens.VoskModelSetupViewModel
+import dev.onelenyk.laas.ui.screens.BackendSetupViewModel
+import io.ktor.client.*
+import io.ktor.client.engine.okhttp.*
+import io.ktor.client.plugins.*
+import io.ktor.client.plugins.websocket.*
 import org.koin.android.ext.koin.androidApplication
 import org.koin.dsl.module
 import android.content.Context
 import dev.onelenyk.laas.audio.reco.BuiltInSTTRecognizer
+import dev.onelenyk.laas.audio.reco.WhisperRecognizer
+import dev.onelenyk.laas.audio.reco.VoskRecognizer
+import dev.onelenyk.laas.audio.reco.CloudSTTRecognizer
+import dev.onelenyk.laas.audio.reco.CloudSTTConfig
+import dev.onelenyk.laas.audio.reco.CloudSTTConfigProvider
 import dev.onelenyk.laas.audio.reco.STTRecognizer
 import dev.onelenyk.laas.audio.buffer.AudioBuffer
 import dev.onelenyk.laas.audio.buffer.AudioRecorder
@@ -25,12 +36,33 @@ import dev.onelenyk.laas.navigation.HistoryComponent
 val appModule = module {
     single<PermissionData> { DefaultPermissionData() }
     single { ModelManager(androidApplication()) }
-    // Stubbed - no ModelDownloader impl
-    single { VoskRecognizer(androidApplication()) }
     
+    // HTTP Client for model downloads and WebSocket connections
+    single {
+        HttpClient(OkHttp) {
+            install(HttpTimeout) {
+                requestTimeoutMillis = 600000 // 10 minutes
+                connectTimeoutMillis = 60000  // 1 minute
+            }
+            install(WebSockets)
+        }
+    }
+    
+    // Model Downloader
+    single<ModelDownloader> { KtorModelDownloader(get(), get()) }
+    
+    // ViewModels
+    single { VoskModelSetupViewModel(get(), get(), get()) }
+    single { BackendSetupViewModel(get()) }
+    
+    // STT Recognizers
+    single { VoskRecognizer(androidApplication()) }
     single { BuiltInSTTRecognizer(androidApplication()) }
-    single<STTRecognizer> { get<BuiltInSTTRecognizer>() }
-    // single<STTRecognizer> { get<VoskRecognizer>() } // Uncomment to switch to Vosk
+    single { WhisperRecognizer(androidApplication()) }
+    single { CloudSTTRecognizer() }
+    
+    // Active STT Recognizer - switch between recognizers here
+    single<STTRecognizer> { get<CloudSTTRecognizer>() } // Using Cloud STT for testing
     
     single { AudioBuffer(capacity = 16000 * 5) } // 5 seconds of 16kHz 16-bit mono audio
     single { AudioRecorder(androidApplication() as Context, get<AudioBuffer>(), get<PermissionData>()) }
@@ -39,6 +71,4 @@ val appModule = module {
     single { VoiceInteractionManager(get<AudioRecorder>(), get<VADController>(), get<STTRecognizer>()) }
     single { AppDatabase.getDatabase(androidApplication()) }
     single { TranscriptionRepository(get<AppDatabase>()) }
-
-    // // Removed ModelManagementViewModel - removed ViewModel
 }
