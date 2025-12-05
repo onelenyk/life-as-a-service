@@ -52,8 +52,8 @@ fun RootContainer(component: RootComponent) {
             }
             is RootComponent.Child.BackendSetup -> {
                 BackendSetupScreen(
-                    viewModel = child.component.getViewModel(),
-                    onBack = child.component::onBack
+                    component = child.component,
+                    onBack = child.component::goBack
                 )
             }
         }

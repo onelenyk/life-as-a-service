@@ -6,7 +6,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.TypeConverters
 
-@Database(entities = [Transcription::class], version = 1, exportSchema = false)
+@Database(entities = [Transcription::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transcriptionDao(): TranscriptionDao
 
@@ -20,7 +20,9 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "transcription_database"
-                ).build()
+                )
+                .fallbackToDestructiveMigration()
+                .build()
                 INSTANCE = instance
                 instance
             }

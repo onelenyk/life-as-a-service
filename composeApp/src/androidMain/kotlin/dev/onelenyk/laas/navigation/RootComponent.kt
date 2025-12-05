@@ -17,7 +17,7 @@ import dev.onelenyk.laas.permissions.PermissionData
 import dev.onelenyk.laas.permissions.PermissionStatus
 import dev.onelenyk.laas.ui.screens.ModelManagementViewModel
 import dev.onelenyk.laas.ui.screens.VoskModelSetupViewModel
-import dev.onelenyk.laas.ui.screens.BackendSetupViewModel
+import android.content.Context
 import kotlinx.serialization.Serializable
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -28,6 +28,7 @@ import dev.onelenyk.laas.navigation.DefaultBackendSetupComponent
 
 class RootComponent(
     componentContext: ComponentContext,
+    private val context: Context,
 ) : ComponentContext by componentContext, KoinComponent {
 
     sealed class Dialog {
@@ -45,7 +46,7 @@ class RootComponent(
     private val voiceInteractionManager: dev.onelenyk.laas.audio.orchestrator.VoiceInteractionManager by inject()
     private val transcriptionRepository: dev.onelenyk.laas.data.repository.TranscriptionRepository by inject()
     private val voskModelSetupViewModel: dev.onelenyk.laas.ui.screens.VoskModelSetupViewModel by inject()
-    private val backendSetupViewModel: dev.onelenyk.laas.ui.screens.BackendSetupViewModel by inject()
+    private val httpClient: io.ktor.client.HttpClient by inject()
 
     private val navigation = StackNavigation<Configuration>()
 
@@ -101,6 +102,9 @@ class RootComponent(
             },
             onNavigateToBackendSetup = {
                 navigateToBackendSetup()
+            },
+            onNavigateToHistory = {
+                navigation.push(Configuration.History)
             }
         )
 
@@ -130,11 +134,7 @@ class RootComponent(
         )
 
     private fun backendSetupComponent(componentContext: ComponentContext): BackendSetupComponent =
-        DefaultBackendSetupComponent(
-            componentContext = componentContext,
-            backendSetupViewModel = backendSetupViewModel,
-            goBack = { navigation.pop() }
-        )
+        BackendSetupComponentFactory.create(httpClient, context)
 
     fun navigateToVoskModelSetup() {
         navigation.push(Configuration.VoskModelSetup)

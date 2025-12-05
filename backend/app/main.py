@@ -5,8 +5,11 @@ from typing import Optional, Dict, Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, HTMLResponse
 from faster_whisper import WhisperModel
+
+from .websocket_session import SessionManager, session_manager
+from .message_handlers import MessageRouter
 
 
 # ============================================================================
@@ -24,8 +27,21 @@ class Config:
 # GLOBAL VARIABLES
 # ============================================================================
 
+class ServiceStatus:
+    INITIALIZING = "INITIALIZING"
+    LOADING_MODEL = "LOADING_MODEL"
+    READY = "READY"
+    ERROR = "ERROR"
+
+# Service state
+current_status = ServiceStatus.INITIALIZING
+status_details: Dict[str, Any] = {}
+
 # Whisper model (loaded on startup)
 model: Optional[WhisperModel] = None
+
+# Message router
+message_router: Optional[MessageRouter] = None
 
 # FastAPI app
 app = FastAPI(
@@ -54,7 +70,11 @@ app.add_middleware(
 @app.on_event("startup")
 async def load_model():
     """Load Whisper model on startup"""
-    global model
+    global model, message_router, current_status, status_details
+    
+    current_status = ServiceStatus.LOADING_MODEL
+    print(f"[STARTUP] Status changed to: {current_status}")
+    
     try:
         print(f"[STARTUP] Loading Whisper model: {Config.WHISPER_MODEL}")
         print(f"[STARTUP] Device: {Config.WHISPER_DEVICE}")
@@ -65,9 +85,29 @@ async def load_model():
             device=Config.WHISPER_DEVICE,
             compute_type=Config.WHISPER_COMPUTE_TYPE,
         )
+        
+        # Initialize message router
+        message_router = MessageRouter(model)
+        
+        # Start session manager cleanup task
+        await session_manager.start_cleanup_task()
+        
+        current_status = ServiceStatus.READY
+        status_details = {
+            "model": Config.WHISPER_MODEL,
+            "device": Config.WHISPER_DEVICE,
+            "compute_type": Config.WHISPER_COMPUTE_TYPE
+        }
+        
         print("[STARTUP] Whisper model loaded successfully")
+        print("[STARTUP] Session manager started")
+        print(f"[STARTUP] Status changed to: {current_status}")
+        
     except Exception as e:
+        current_status = ServiceStatus.ERROR
+        status_details = {"error": str(e)}
         print(f"[STARTUP] Failed to load model: {e}")
+        print(f"[STARTUP] Status changed to: {current_status}")
         raise
 
 
@@ -79,11 +119,43 @@ async def load_model():
 async def health_check():
     """Health check endpoint"""
     return {
-        "status": "ok", 
-        "model": Config.WHISPER_MODEL, 
+        "status": current_status, 
+        "details": status_details,
         "websocket_only": True,
         "model_loaded": model is not None
     }
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+async def dashboard():
+    """Serve the status dashboard"""
+    try:
+        # Try to find the file in different possible locations
+        possible_paths = [
+            "app/static/status.html",      # When running from backend/
+            "backend/app/static/status.html", # When running from root
+            "/app/app/static/status.html",  # Docker absolute path attempt 1
+            "static/status.html"           # Inside app directory
+        ]
+        
+        for path in possible_paths:
+            if os.path.exists(path):
+                with open(path, "r", encoding="utf-8") as f:
+                    return f.read()
+                    
+        # Fallback if file not found
+        return """
+        <html><body><h1>Dashboard Error</h1><p>status.html not found</p></body></html>
+        """
+    except Exception as e:
+        return f"<html><body><h1>Error</h1><p>{str(e)}</p></body></html>"
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    """Cleanup on shutdown"""
+    await session_manager.shutdown_all()
+    print("[SHUTDOWN] Session manager shutdown complete")
 
 
 # ============================================================================
@@ -92,24 +164,47 @@ async def health_check():
 
 @app.websocket("/ws/stt")
 async def websocket_stt(websocket: WebSocket):
-    """WebSocket endpoint for real-time speech-to-text"""
+    """Enhanced WebSocket endpoint for real-time speech-to-text"""
     
-    # Initialize connection
-    await initialize_websocket(websocket)
+    # Accept connection
+    await websocket.accept()
+    
+    # Create session
+    session = session_manager.create_session(websocket)
     
     try:
-        # Process the transcription request
-        result = await process_transcription_request(websocket)
-        
-        # Send result and close
-        await send_transcription_result(websocket, result)
-        
-    except WebSocketDisconnect:
-        print("[WS] Client disconnected early")
-        return
+        # Handle messages
+        while session.is_active:
+            try:
+                # Receive message
+                message = await websocket.receive_json()
+                session.update_activity()
+                
+                # Route message
+                if message_router:
+                    response = await message_router.route_message(session, message)
+                    
+                    # Send response if any
+                    if response:
+                        await session.send_message(response["type"], 
+                                                {k: v for k, v in response.items() if k != "type"})
+                else:
+                    await session.send_error("Server establishing connection, please wait...")
+                
+            except WebSocketDisconnect:
+                print(f"[WS] Client disconnected from session {session.session_id}")
+                break
+            except json.JSONDecodeError as e:
+                await session.send_error(f"Invalid JSON: {str(e)}")
+            except Exception as e:
+                print(f"[WS] Error in session {session.session_id}: {e}")
+                await session.send_error(f"Server error: {str(e)}")
+                
     except Exception as e:
-        print(f"[WS] Error: {e}")
-        await send_error_result(websocket, e)
+        print(f"[WS] Critical error in session {session.session_id}: {e}")
+    finally:
+        # Cleanup session
+        session_manager.remove_session(session.session_id)
 
 
 # ============================================================================
@@ -218,6 +313,9 @@ async def transcribe_audio(audio_data: bytes, metadata: Dict[str, Any]) -> Dict[
     try:
         print("[WS] Starting transcription...")
         
+        if model is None:
+             raise Exception("Model not loaded")
+
         # Transcribe with Whisper
         segments, info = model.transcribe(
             tmp_path,

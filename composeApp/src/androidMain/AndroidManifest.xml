@@ -25,11 +25,7 @@
             </intent-filter>
         </activity>
         
-        <activity
-            android:name=".ui.WebSocketTestActivity"
-            android:exported="true"
-            android:label="WebSocket STT Test" />
-        
+                
     </application>
 
 </manifest>

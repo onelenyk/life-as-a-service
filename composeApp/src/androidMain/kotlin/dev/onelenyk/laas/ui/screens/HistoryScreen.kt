@@ -2,22 +2,19 @@ package dev.onelenyk.laas.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.arkivanov.decompose.extensions.compose.jetbrains.subscribeAsState
-import dev.onelenyk.laas.data.database.Transcription
 import dev.onelenyk.laas.navigation.HistoryComponent
-
-import java.text.SimpleDateFormat
-import java.util.*
+import dev.onelenyk.laas.ui.components.TranscriptionItem
 
 @Composable
 fun HistoryScreen(component: HistoryComponent) {
     val transcriptions by component.transcriptions.subscribeAsState()
+    val transcribingId by component.transcribingId.subscribeAsState()
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text("Transcription History", style = MaterialTheme.typography.headlineMedium)
@@ -27,15 +24,16 @@ fun HistoryScreen(component: HistoryComponent) {
         if (transcriptions.isEmpty()) {
             Text("No transcriptions yet.")
         } else {
-            LazyColumn {
-                items(transcriptions) { transcription ->
-                    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Text: ${transcription.text}", style = MaterialTheme.typography.bodyLarge)
-                            Text("Time: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(transcription.timestamp))}", style = MaterialTheme.typography.bodySmall)
-                            Text("State: ${transcription.state}", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(transcriptions.size) { index ->
+                    val item = transcriptions[index]
+                    TranscriptionItem(
+                        transcription = item,
+                        index = item.id.toInt(),
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        onTranscribeClick = { component.transcribeAudio(it) },
+                        isTranscribing = transcribingId == item.id
+                    )
                 }
             }
         }

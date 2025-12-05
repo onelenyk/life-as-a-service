@@ -6,6 +6,9 @@ import com.arkivanov.decompose.value.Value
 import dev.onelenyk.laas.audio.buffer.AudioRecorder
 import dev.onelenyk.laas.audio.reco.STTRecognizer
 import dev.onelenyk.laas.audio.vad.VADController
+import dev.onelenyk.laas.data.repository.TranscriptionRepository
+import dev.onelenyk.laas.utils.WavFileSaver
+import android.content.Context
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 import java.util.ArrayDeque
@@ -21,11 +24,15 @@ enum class VoiceInteractionState {
 class VoiceInteractionManager(
     private val audioRecorder: AudioRecorder,
     private val vadController: VADController,
-    private val sttRecognizer: STTRecognizer
+    private val sttRecognizer: STTRecognizer,
+    private val transcriptionRepository: TranscriptionRepository,
+    private val context: Context
 ) {
     private val tag = "VoiceInteractionManager"
+    private val wavFileSaver = WavFileSaver(context)
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var processingJob: Job? = null
+    private var currentTranscriptionId: Long? = null
 
     private val _state = MutableValue(VoiceInteractionState.IDLE)
     val state: Value<VoiceInteractionState> = _state
@@ -101,8 +108,20 @@ class VoiceInteractionManager(
 
         // Setup STT Listeners
         sttRecognizer.setResultListener { text ->
-             Log.d(tag, "ResultListener received text length=${text.length}")
-             _transcription.value = text
+             // Update history with final result
+             scope.launch(Dispatchers.IO) {
+                 Log.d(tag, "ResultListener: Updating history. currentTranscriptionId=$currentTranscriptionId, text=$text")
+                 currentTranscriptionId?.let { id ->
+                     transcriptionRepository.updateTranscription(id, text = text, state = "SUCCESS")
+                     Log.d(tag, "ResultListener: Updated transcription $id to SUCCESS")
+                 } ?: run {
+                     // Fallback if no ID (shouldn't happen with new flow)
+                     val newId = transcriptionRepository.insertTranscription(text, state = "SUCCESS")
+                     Log.d(tag, "ResultListener: Inserted new transcription $newId as SUCCESS (fallback)")
+                 }
+                 currentTranscriptionId = null
+             }
+             
              // For exclusive mic, we might want to go back to listening after a result
              if (!sttRecognizer.isStreamBased) {
                  transitionToListening()
@@ -111,6 +130,13 @@ class VoiceInteractionManager(
         sttRecognizer.setPartialResultListener { text ->
             Log.d(tag, "PartialResultListener received text length=${text.length}")
             _transcription.value = text
+            
+            // Update history with partial result
+            scope.launch(Dispatchers.IO) {
+                currentTranscriptionId?.let { id ->
+                    transcriptionRepository.updateTranscription(id, partialText = text)
+                }
+            }
         }
 
         sttRecognizer.setErrorListener { error ->
@@ -139,6 +165,8 @@ class VoiceInteractionManager(
                         withContext(Dispatchers.Main.immediate) {
                             sttRecognizer.acceptWaveForm(chunk)
                         }
+                        // Save to file
+                        wavFileSaver.appendAudio(chunk)
                     }
                 }
             }
@@ -197,11 +225,24 @@ class VoiceInteractionManager(
                         return@launch
                     }
                     isRecognitionActive = true
+                    
+                    // Start saving to file and create DB entry
+                    val audioPath = wavFileSaver.startRecording()
+                    scope.launch(Dispatchers.IO) {
+                        currentTranscriptionId = transcriptionRepository.insertTranscription(
+                            text = "", 
+                            state = "RECORDING", 
+                            audioFilePath = audioPath
+                        )
+                        Log.d(tag, "Started recording: Created transcription $currentTranscriptionId with state RECORDING")
+                    }
+                    
                     val iterator = rollingBuffer.iterator()
                     while (iterator.hasNext()) {
                         val buf = iterator.next()
                         Log.d(tag, "Feeding buffered chunk to recognizer, size=${buf.size}")
                         sttRecognizer.acceptWaveForm(buf)
+                        wavFileSaver.appendAudio(buf)
                     }
                     rollingBuffer.clear()
                     rollingBufferSamples = 0
@@ -235,6 +276,7 @@ class VoiceInteractionManager(
             try {
                 isRecognitionActive = false
                 sttRecognizer.stopRecognition()
+                wavFileSaver.stopRecording()
                 _state.value = VoiceInteractionState.LISTENING
                 Log.d(tag, "State changed to LISTENING in transitionToListening()")
                 

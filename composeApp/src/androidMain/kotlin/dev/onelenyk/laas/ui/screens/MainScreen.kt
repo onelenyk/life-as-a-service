@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,6 +38,7 @@ import kotlinx.coroutines.isActive
 import java.lang.Math.random
 import kotlin.math.cos
 import kotlin.math.sin
+import dev.onelenyk.laas.ui.components.TranscriptionItem
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(component: MainComponent) {
@@ -62,6 +64,13 @@ fun MainScreen(component: MainComponent) {
                         Icon(
                             imageVector = Icons.Filled.Settings,
                             contentDescription = "Model Setup",
+                            tint = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                    IconButton(onClick = component::onHistoryClick) {
+                        Icon(
+                            imageVector = Icons.Filled.History,
+                            contentDescription = "History",
                             tint = MaterialTheme.colorScheme.onPrimary
                         )
                     }
@@ -319,38 +328,15 @@ fun MainScreen(component: MainComponent) {
                     items(model.transcriptionHistory.size) { index ->
                         // Newest item (index 0) should have highest number
                         val itemIndex = model.transcriptionHistory.size - index
-                        val text = model.transcriptionHistory[index]
+                        val item = model.transcriptionHistory[index]
                         
-                        Card(
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                // Index badge
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "$itemIndex",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                }
-                                
-                                // Transcription text
-                                Text(
-                                    text = text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
+                        TranscriptionItem(
+                            transcription = item,
+                            index = itemIndex,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                            onTranscribeClick = { component.onTranscribeClick(it) },
+                            isTranscribing = model.transcribingId == item.id
+                        )
                     }
                 }
             }

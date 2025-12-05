@@ -7,7 +7,7 @@ import dev.onelenyk.laas.permissions.DefaultPermissionData
 import dev.onelenyk.laas.permissions.PermissionData
 import dev.onelenyk.laas.ui.screens.ModelManagementViewModel
 import dev.onelenyk.laas.ui.screens.VoskModelSetupViewModel
-import dev.onelenyk.laas.ui.screens.BackendSetupViewModel
+
 import io.ktor.client.*
 import io.ktor.client.engine.okhttp.*
 import io.ktor.client.plugins.*
@@ -33,6 +33,10 @@ import dev.onelenyk.laas.data.repository.TranscriptionRepository
 import dev.onelenyk.laas.navigation.DefaultHistoryComponent
 import dev.onelenyk.laas.navigation.HistoryComponent
 
+import dev.onelenyk.laas.audio.websocket.WebSocketService
+import dev.onelenyk.laas.audio.websocket.KtorWebSocketService
+import dev.onelenyk.laas.audio.websocket.WebSocketRepository
+
 val appModule = module {
     single<PermissionData> { DefaultPermissionData() }
     single { ModelManager(androidApplication()) }
@@ -53,7 +57,10 @@ val appModule = module {
     
     // ViewModels
     single { VoskModelSetupViewModel(get(), get(), get()) }
-    single { BackendSetupViewModel(get()) }
+
+    // WebSocket
+    single<WebSocketService> { KtorWebSocketService(get()) }
+    single { WebSocketRepository(get()) }
     
     // STT Recognizers
     single { VoskRecognizer(androidApplication()) }
@@ -68,7 +75,7 @@ val appModule = module {
     single { AudioRecorder(androidApplication() as Context, get<AudioBuffer>(), get<PermissionData>()) }
     single { VADController(androidApplication() as Context, get<PermissionData>(), get<AudioRecorder>()) }
     single { STTOrchestrator(get<BuiltInSTTRecognizer>(), get<VADController>(), get<TranscriptionRepository>()) }
-    single { VoiceInteractionManager(get<AudioRecorder>(), get<VADController>(), get<STTRecognizer>()) }
+    single { VoiceInteractionManager(get<AudioRecorder>(), get<VADController>(), get<STTRecognizer>(), get<TranscriptionRepository>(), androidApplication()) }
     single { AppDatabase.getDatabase(androidApplication()) }
     single { TranscriptionRepository(get<AppDatabase>()) }
 }

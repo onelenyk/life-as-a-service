@@ -25,9 +25,10 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,16 +37,22 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import dev.onelenyk.laas.navigation.BackendSetupComponent
+import dev.onelenyk.laas.navigation.DefaultBackendSetupComponent
 import dev.onelenyk.laas.audio.reco.TransportType
-import dev.onelenyk.laas.ui.screens.BackendSetupViewModel
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.background
+import androidx.compose.ui.unit.sp
+import dev.onelenyk.laas.audio.websocket.ConnectionState
 
 @Composable
 fun BackendSetupScreen(
-    viewModel: BackendSetupViewModel,
+    component: BackendSetupComponent,
     onBack: () -> Unit
 ) {
-    val config by viewModel.config.collectAsState()
-    val testResult by viewModel.testResult.collectAsState()
+    val config by component.configState
+    val testResult by component.testResultState
+    val connectionState by (component as DefaultBackendSetupComponent).connectionState
 
     Column(
         modifier = Modifier
@@ -66,20 +73,42 @@ fun BackendSetupScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
+        // Connection Status
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = if (connectionState.isConnected) 
+                    Color(0xFFE8F5E9) else Color(0xFFF3F4F6)
+            )
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (connectionState.isConnected) "● Connected" else "○ Disconnected",
+                    color = if (connectionState.isConnected) 
+                        Color(0xFF2E7D32) else Color(0xFF757575),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
         // Configuration Card
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Server Configuration", style = MaterialTheme.typography.titleSmall)
                 OutlinedTextField(
                     value = config.host,
-                    onValueChange = viewModel::updateHost,
+                    onValueChange = { component.updateHost(it) },
                     label = { Text("Host") },
                     placeholder = { Text("0.0.0.0") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = config.port.toString(),
-                    onValueChange = viewModel::updatePort,
+                    onValueChange = { component.updatePort(it) },
                     label = { Text("Port") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
@@ -92,7 +121,7 @@ fun BackendSetupScreen(
                     Text("Use HTTPS")
                     Switch(
                         checked = config.useHttps,
-                        onCheckedChange = viewModel::updateUseHttps
+                        onCheckedChange = { component.updateUseHttps(it) }
                     )
                 }
                 // Transport selector
@@ -104,7 +133,7 @@ fun BackendSetupScreen(
                     ) {
                         RadioButton(
                             selected = config.transport == TransportType.WEBSOCKET,
-                            onClick = { viewModel.updateTransport(TransportType.WEBSOCKET) }
+                            onClick = { component.updateTransport(TransportType.WEBSOCKET) }
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
@@ -113,26 +142,7 @@ fun BackendSetupScreen(
                                 .fillMaxWidth()
                                 .selectable(
                                     selected = config.transport == TransportType.WEBSOCKET,
-                                    onClick = { viewModel.updateTransport(TransportType.WEBSOCKET) }
-                                )
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = config.transport == TransportType.HTTP,
-                            onClick = { viewModel.updateTransport(TransportType.HTTP) }
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "HTTP (POST)",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectable(
-                                    selected = config.transport == TransportType.HTTP,
-                                    onClick = { viewModel.updateTransport(TransportType.HTTP) }
+                                    onClick = { component.updateTransport(TransportType.WEBSOCKET) }
                                 )
                         )
                     }
@@ -149,21 +159,21 @@ fun BackendSetupScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { viewModel.testHttpHealth() },
-                        enabled = testResult !is BackendTestResult.Testing,
+                        onClick = { component.testHttpHealth() },
+                        enabled = testResult !is dev.onelenyk.laas.navigation.BackendTestResult.Testing,
                         modifier = Modifier.weight(1f)
                     ) {
-                        if (testResult is BackendTestResult.Testing) {
+                        if (testResult is dev.onelenyk.laas.navigation.BackendTestResult.Testing) {
                             CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp))
                         }
                         Text("Test HTTP")
                     }
                     Button(
-                        onClick = { viewModel.testWebSocketConnection() },
-                        enabled = testResult !is BackendTestResult.Testing,
+                        onClick = { component.testWebSocketConnection() },
+                        enabled = testResult !is dev.onelenyk.laas.navigation.BackendTestResult.Testing && !connectionState.isConnected,
                         modifier = Modifier.weight(1f)
                     ) {
-                        if (testResult is BackendTestResult.Testing) {
+                        if (testResult is dev.onelenyk.laas.navigation.BackendTestResult.Testing) {
                             CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp))
                         }
                         Text("Test WebSocket")
@@ -174,19 +184,109 @@ fun BackendSetupScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { viewModel.testWebSocketSTT() },
-                        enabled = testResult !is BackendTestResult.Testing,
+                        onClick = { component.testWebSocketSTT() },
+                        enabled = testResult !is dev.onelenyk.laas.navigation.BackendTestResult.Testing && connectionState.isConnected,
                         modifier = Modifier.weight(1f)
                     ) {
-                        if (testResult is BackendTestResult.Testing) {
+                        if (testResult is dev.onelenyk.laas.navigation.BackendTestResult.Testing) {
                             CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp))
                         }
                         Text("Test STT")
                     }
+                    Button(
+                        onClick = { component.testAudioFile() },
+                        enabled = testResult !is dev.onelenyk.laas.navigation.BackendTestResult.Testing && connectionState.isConnected,
+                        modifier = Modifier.weight(1f),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF1976D2)
+                        )
+                    ) {
+                        if (testResult is dev.onelenyk.laas.navigation.BackendTestResult.Testing) {
+                            CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp))
+                        }
+                        Text("Send wokbalance.wav")
+                    }
                 }
-                if (testResult !is BackendTestResult.Idle) {
+                if (testResult !is dev.onelenyk.laas.navigation.BackendTestResult.Idle) {
                     Spacer(Modifier.height(8.dp))
-                    TestResultCard(result = testResult, onClear = viewModel::clearResult)
+                    TestResultCard(result = testResult, onClear = { /* TODO: implement clear */ })
+                }
+            }
+        }
+
+        // Manual Connection Control
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Manual Connection", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { (component as DefaultBackendSetupComponent).connect() },
+                        enabled = !connectionState.isConnected,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Connect")
+                    }
+                    Button(
+                        onClick = { (component as DefaultBackendSetupComponent).disconnect() },
+                        enabled = connectionState.isConnected,
+                        modifier = Modifier.weight(1f),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Text("Disconnect")
+                    }
+                }
+            }
+        }
+
+        // Logs
+        val logs by (component as DefaultBackendSetupComponent).logs
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Logs", style = MaterialTheme.typography.titleSmall)
+                    androidx.compose.material3.TextButton(
+                        onClick = { (component as DefaultBackendSetupComponent).clearLogs() }
+                    ) {
+                        Text("Clear")
+                    }
+                }
+                
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
+                        .background(Color(0xFFF5F5F5))
+                        .padding(8.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    if (logs.isEmpty()) {
+                        Text(
+                            text = "No logs yet",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.Gray
+                        )
+                    } else {
+                        Column {
+                            logs.forEach { log ->
+                                Text(
+                                    text = log,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    fontSize = 10.sp
+                                )
+                                Spacer(Modifier.height(4.dp))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -197,15 +297,15 @@ fun BackendSetupScreen(
 
 @Composable
 private fun TestResultCard(
-    result: BackendTestResult,
+    result: dev.onelenyk.laas.navigation.BackendTestResult,
     onClear: () -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(
             containerColor = when (result) {
-                is BackendTestResult.Success -> Color(0xFFE8F5E9)
-                is BackendTestResult.Error -> Color(0xFFFFEBEE)
-                is BackendTestResult.Testing -> Color(0xFFF3F4F6)
+                is dev.onelenyk.laas.navigation.BackendTestResult.Success -> Color(0xFFE8F5E9)
+                is dev.onelenyk.laas.navigation.BackendTestResult.Error -> Color(0xFFFFEBEE)
+                is dev.onelenyk.laas.navigation.BackendTestResult.Testing -> Color(0xFFF3F4F6)
                 else -> MaterialTheme.colorScheme.surface
             }
         ),
@@ -213,7 +313,7 @@ private fun TestResultCard(
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             when (result) {
-                is BackendTestResult.Success -> {
+                is dev.onelenyk.laas.navigation.BackendTestResult.Success -> {
                     Text(
                         text = "Success",
                         style = MaterialTheme.typography.labelMedium,
@@ -222,12 +322,12 @@ private fun TestResultCard(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = result.response ?: "No response",
+                        text = result.message,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 3
                     )
                 }
-                is BackendTestResult.Error -> {
+                is dev.onelenyk.laas.navigation.BackendTestResult.Error -> {
                     Text(
                         text = "Error",
                         style = MaterialTheme.typography.labelMedium,
@@ -240,18 +340,19 @@ private fun TestResultCard(
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-                is BackendTestResult.Testing -> {
+                is dev.onelenyk.laas.navigation.BackendTestResult.Testing -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp))
                         Text(
                             text = "Testing...",
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                else -> {}
+                else -> Unit
             }
         }
     }
