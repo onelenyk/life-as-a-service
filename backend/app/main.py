@@ -1,7 +1,9 @@
 import os
 import json
-import tempfile
-from typing import Optional, Dict, Any
+import asyncio
+import io
+import numpy as np
+from typing import Optional, Dict, Any, AsyncGenerator
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,6 +12,7 @@ from faster_whisper import WhisperModel
 
 from .websocket_session import SessionManager, session_manager
 from .message_handlers import MessageRouter
+from .discovery import get_ip_address
 
 
 # ============================================================================
@@ -21,6 +24,7 @@ class Config:
     WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
     WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "cpu")
     WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
+    TRANSCRIPTION_INTERVAL_BYTES = 32000 # ~1 second of 16kHz 16-bit mono audio
 
 
 # ============================================================================
@@ -42,6 +46,8 @@ model: Optional[WhisperModel] = None
 
 # Message router
 message_router: Optional[MessageRouter] = None
+
+
 
 # FastAPI app
 app = FastAPI(
@@ -70,7 +76,7 @@ app.add_middleware(
 @app.on_event("startup")
 async def load_model():
     """Load Whisper model on startup"""
-    global model, message_router, current_status, status_details
+    global model, message_router, current_status, status_details, advertiser
     
     current_status = ServiceStatus.LOADING_MODEL
     print(f"[STARTUP] Status changed to: {current_status}")
@@ -91,6 +97,8 @@ async def load_model():
         
         # Start session manager cleanup task
         await session_manager.start_cleanup_task()
+        
+
         
         current_status = ServiceStatus.READY
         status_details = {
@@ -122,31 +130,116 @@ async def health_check():
         "status": current_status, 
         "details": status_details,
         "websocket_only": True,
-        "model_loaded": model is not None
+        "model_loaded": model is not None,
+        "streaming_enabled": True
     }
 
 
 @app.get("/dashboard", response_class=HTMLResponse)
 async def dashboard():
-    """Serve the status dashboard"""
+    """Serve the status dashboard with QR Code"""
     try:
-        # Try to find the file in different possible locations
-        possible_paths = [
-            "app/static/status.html",      # When running from backend/
-            "backend/app/static/status.html", # When running from root
-            "/app/app/static/status.html",  # Docker absolute path attempt 1
-            "static/status.html"           # Inside app directory
-        ]
+        ip_address = get_ip_address()
+        port = 8000
+        ws_url = f"ws://{ip_address}:{port}/ws/stt"
+        host_str = f"{ip_address}:{port}"
         
-        for path in possible_paths:
-            if os.path.exists(path):
-                with open(path, "r", encoding="utf-8") as f:
-                    return f.read()
-                    
-        # Fallback if file not found
-        return """
-        <html><body><h1>Dashboard Error</h1><p>status.html not found</p></body></html>
+        html_content = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>LAAS Dashboard</title>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+            <style>
+                body {{
+                    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+                    background-color: #121212;
+                    color: #ffffff;
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    justify-content: center;
+                    height: 100vh;
+                    margin: 0;
+                }}
+                .card {{
+                    background-color: #1e1e1e;
+                    border-radius: 12px;
+                    padding: 32px;
+                    box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+                    text-align: center;
+                    max-width: 400px;
+                    width: 90%;
+                }}
+                h1 {{ margin-top: 0; color: #4caf50; }}
+                .status-badge {{
+                    background-color: #2e7d32;
+                    color: white;
+                    padding: 4px 12px;
+                    border-radius: 16px;
+                    font-size: 0.9em;
+                    display: inline-block;
+                    margin-bottom: 20px;
+                }}
+                #qrcode {{
+                    background-color: white;
+                    padding: 16px;
+                    border-radius: 8px;
+                    margin: 20px auto;
+                    width: fit-content;
+                }}
+                .info {{ color: #b0b0b0; margin: 8px 0; }}
+                code {{
+                    background-color: #333;
+                    padding: 4px 8px;
+                    border-radius: 4px;
+                    font-family: monospace;
+                    color: #81c784;
+                }}
+                .btn {{
+                    background-color: #4caf50;
+                    color: white;
+                    border: none;
+                    padding: 10px 20px;
+                    border-radius: 4px;
+                    cursor: pointer;
+                    margin-top: 20px;
+                    text-decoration: none;
+                    display: inline-block;
+                }}
+            </style>
+        </head>
+        <body>
+            <div class="card">
+                <h1>LAAS Server</h1>
+                <div class="status-badge">{current_status}</div>
+                
+                <div id="qrcode"></div>
+                
+                <div class="info">Scan to connect</div>
+                <div class="info">Host: <code>{host_str}</code></div>
+                
+                <details style="margin-top: 20px; text-align: left; color: #888;">
+                    <summary>Debug Info</summary>
+                    <pre>{json.dumps(status_details, indent=2)}</pre>
+                </details>
+            </div>
+
+            <script>
+                new QRCode(document.getElementById("qrcode"), {{
+                    text: "{ip_address}:{port}",
+                    width: 200,
+                    height: 200,
+                    colorDark : "#000000",
+                    colorLight : "#ffffff",
+                    correctLevel : QRCode.CorrectLevel.H
+                }});
+            </script>
+        </body>
+        </html>
         """
+        return html_content
     except Exception as e:
         return f"<html><body><h1>Error</h1><p>{str(e)}</p></body></html>"
 
@@ -154,6 +247,11 @@ async def dashboard():
 @app.on_event("shutdown")
 async def shutdown():
     """Cleanup on shutdown"""
+    global advertiser
+    if advertiser:
+        advertiser.stop()
+        print("[SHUTDOWN] mDNS advertiser stopped")
+        
     await session_manager.shutdown_all()
     print("[SHUTDOWN] Session manager shutdown complete")
 
@@ -169,54 +267,25 @@ async def websocket_stt(websocket: WebSocket):
     # Accept connection
     await websocket.accept()
     
-    # Create session
-    session = session_manager.create_session(websocket)
+    # We will manually handle the connection flow here for simpler streaming control
+    # instead of using SessionManager logic which was designed for request-response
     
     try:
-        # Handle messages
-        while session.is_active:
-            try:
-                # Receive message
-                message = await websocket.receive_json()
-                session.update_activity()
+        await process_transcription_request(websocket)
                 
-                # Route message
-                if message_router:
-                    response = await message_router.route_message(session, message)
-                    
-                    # Send response if any
-                    if response:
-                        await session.send_message(response["type"], 
-                                                {k: v for k, v in response.items() if k != "type"})
-                else:
-                    await session.send_error("Server establishing connection, please wait...")
-                
-            except WebSocketDisconnect:
-                print(f"[WS] Client disconnected from session {session.session_id}")
-                break
-            except json.JSONDecodeError as e:
-                await session.send_error(f"Invalid JSON: {str(e)}")
-            except Exception as e:
-                print(f"[WS] Error in session {session.session_id}: {e}")
-                await session.send_error(f"Server error: {str(e)}")
-                
+    except WebSocketDisconnect:
+        print("[WS] Client disconnected")
     except Exception as e:
-        print(f"[WS] Critical error in session {session.session_id}: {e}")
-    finally:
-        # Cleanup session
-        session_manager.remove_session(session.session_id)
+        print(f"[WS] Critical error: {e}")
+        try:
+            await websocket.close()
+        except:
+            pass
 
 
 # ============================================================================
 # WEBSOCKET HELPER FUNCTIONS
 # ============================================================================
-
-async def initialize_websocket(websocket: WebSocket):
-    """Initialize WebSocket connection"""
-    print("[WS] New connection incoming")
-    await websocket.accept()
-    print("[WS] Connection accepted")
-
 
 async def receive_metadata(websocket: WebSocket) -> Dict[str, Any]:
     """Receive and parse metadata from client"""
@@ -224,12 +293,27 @@ async def receive_metadata(websocket: WebSocket) -> Dict[str, Any]:
     
     try:
         first_message = await websocket.receive()
-        print(f"[WS] Received message type: {list(first_message.keys())}")
         
         metadata = {}
+        # Parse based on frame type
         if "text" in first_message and first_message["text"]:
-            metadata = json.loads(first_message["text"])
-            print(f"[WS] Parsed metadata: {metadata}")
+            try:
+                msg_json = json.loads(first_message["text"])
+                # Could be standard metadata or just wrapped in 'text'
+                if isinstance(msg_json, dict):
+                   # Check if it's our standard wrapper protocol
+                   if msg_json.get("type") == "start_session":
+                       # Extract config from session start
+                       config = msg_json.get("config", {})
+                       metadata["language"] = config.get("language")
+                       # FIX: Kotlin uses @SerialName("session_id")
+                       metadata["segment_id"] = msg_json.get("session_id") or msg_json.get("sessionId")
+                   else:
+                       metadata = msg_json
+            except:
+                pass
+        
+        print(f"[WS] Parsed metadata: {metadata}")
         
         # Extract metadata with defaults
         return {
@@ -243,158 +327,178 @@ async def receive_metadata(websocket: WebSocket) -> Dict[str, Any]:
         return {"language": None, "segment_id": "", "start_ms": 0}
 
 
-async def receive_audio_data(websocket: WebSocket) -> bytes:
-    """Receive audio data from WebSocket"""
-    print("[WS] Receiving audio data...")
+async def receive_audio_chunks(websocket: WebSocket) -> AsyncGenerator[bytes, None]:
+    """Receive audio chunks from WebSocket iterator"""
+    print("[WS] Ready to receive audio chunks...")
+    chunks_count = 0
     
-    audio_data = b""
-    bytes_received = 0
-    
-    while True:
-        try:
-            message = await websocket.receive()
-            
-            # Check for disconnect
-            if "type" in message and message["type"] == "websocket.disconnect":
-                print("[WS] Got disconnect signal")
+    try:
+        while True:
+            try:
+                message = await websocket.receive()
+                
+                # Check for disconnect
+                if "type" in message and message["type"] == "websocket.disconnect":
+                    print("[WS] Got disconnect signal")
+                    break
+                
+                # Handle text frames (likely Base64 encoded JSON)
+                if "text" in message:
+                    try:
+                        data_json = json.loads(message["text"])
+                        msg_type = data_json.get("type")
+                        
+                        # DEBUG LOG for first few chunks and occasionally
+                        chunks_count += 1
+                        if chunks_count <= 5 or chunks_count % 50 == 0:
+                            print(f"[WS] Chunk #{chunks_count} received. Type: {msg_type}")
+                        
+                        if msg_type == "audio_data":
+                            # Extract Base64 audio
+                            import base64
+                            b64_audio = data_json.get("audio")
+                            if b64_audio:
+                                audio = base64.b64decode(b64_audio)
+                                yield audio
+                                
+                            # Check if final
+                            if data_json.get("isFinal"):
+                                print("[WS] Received isFinal flag")
+                                break
+                                
+                        elif msg_type == "end_session":
+                            print("[WS] Received end_session")
+                            break
+                            
+                    except Exception as e:
+                        print(f"[WS] Failed to parse text frame: {e}")
+                        continue
+
+                # Handle binary frames (if any)
+                if "bytes" in message:
+                    print(f"[WS] Received binary frame")
+                    data = message.get("bytes")
+                    if data:
+                        yield data
+                        
+            except WebSocketDisconnect:
+                print("[WS] WebSocket disconnected exception")
                 break
-            
-            # Get binary data
-            data = message.get("bytes")
-            if data is None:
-                continue
-            
-            # Empty frame signals end of audio
-            if len(data) == 0:
-                print("[WS] Received end-of-audio marker")
-                break
-            
-            # Accumulate audio data
-            audio_data += data
-            bytes_received += len(data)
-            
-        except WebSocketDisconnect:
-            print("[WS] Client disconnected")
-            break
-    
-    print(f"[WS] Finished receiving audio: {bytes_received} bytes")
-    return audio_data
+                
+    except Exception as e:
+        print(f"[WS] Error receiving chunks: {e}")
 
 
-async def process_transcription_request(websocket: WebSocket) -> Dict[str, Any]:
-    """Process the complete transcription request"""
+async def process_transcription_request(websocket: WebSocket):
+    """Process the streaming transcription request"""
     
     # Receive metadata
     metadata = await receive_metadata(websocket)
-    language = metadata["language"]
-    segment_id = metadata["segment_id"]
-    start_ms = metadata["start_ms"]
+    language = metadata.get("language", "uk") # Default to Ukrainian
+    session_id = metadata.get("segment_id", "unknown")
     
-    print(f"[WS] Processing: language={language}, segment_id={segment_id}, start_ms={start_ms}")
+    print(f"[WS] Starting streaming for language: {language}")
     
-    # Receive audio data
-    audio_data = await receive_audio_data(websocket)
+    # Send session started
+    await websocket.send_json({
+        "type": "session_started",
+        "session_id": session_id
+    })
     
-    # Process transcription
-    if len(audio_data) > 0:
-        return await transcribe_audio(audio_data, metadata)
-    else:
-        return create_no_audio_result(metadata)
-
-
-async def transcribe_audio(audio_data: bytes, metadata: Dict[str, Any]) -> Dict[str, Any]:
-    """Transcribe audio data using Whisper model"""
-    
-    # Save to temporary file
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-        tmp_path = tmp.name
-        tmp.write(audio_data)
+    # Buffer for accumulating audio
+    audio_buffer = io.BytesIO()
+    last_transcribed_size = 0
+    total_received = 0
     
     try:
-        print("[WS] Starting transcription...")
-        
-        if model is None:
-             raise Exception("Model not loaded")
+        async for chunk in receive_audio_chunks(websocket):
+            if not chunk:
+                continue
+                
+            audio_buffer.write(chunk)
+            total_received += len(chunk)
+            
+            # Check if we should transcribe partial
+            current_size = audio_buffer.tell()
+            if current_size - last_transcribed_size > Config.TRANSCRIPTION_INTERVAL_BYTES:
+                # Transcribe accumulated audio
+                await transcribe_partial(websocket, audio_buffer.getvalue(), language, session_id)
+                last_transcribed_size = current_size
+    
+        # Final transcription at the end
+        final_audio = audio_buffer.getvalue()
+        if len(final_audio) > 0:
+            await transcribe_final(websocket, final_audio, language, session_id)
+            
+    except Exception as e:
+        print(f"[WS] Streaming error: {e}")
+        await websocket.send_json({
+            "type": "error",
+            "session_id": session_id,
+            "error": str(e)
+        })
 
-        # Transcribe with Whisper
-        segments, info = model.transcribe(
-            tmp_path,
-            language=metadata["language"],
+async def transcribe_partial(websocket: WebSocket, audio_data: bytes, language: str, session_id: str):
+    """Perform partial transcription"""
+    if model is None:
+        return
+
+    # Convert raw bytes (Int16) to float32 array for Whisper
+    # This expects 16kHz, 16-bit mono audio (which Android sends)
+    try:
+        audio_np = np.frombuffer(audio_data, dtype=np.int16).flatten().astype(np.float32) / 32768.0
+        
+        segments, _ = model.transcribe(
+            audio_np,
+            language=language,
             task="transcribe",
-            beam_size=5,
-            best_of=5,
+            beam_size=1, # Faster for partial
+            best_of=1
         )
         
-        print("[WS] Transcription completed")
-        
-        # Format results
-        text_parts = []
-        seg_list = []
-        
-        for seg in segments:
-            seg_list.append({
-                "id": seg.id,
-                "start": seg.start,
-                "end": seg.end,
-                "text": seg.text,
-            })
-            text_parts.append(seg.text)
-        
+        text_parts = [segment.text for segment in segments]
         full_text = " ".join(part.strip() for part in text_parts).strip()
         
-        return {
-            "segment_id": metadata["segment_id"],
-            "start_ms": metadata["start_ms"],
-            "language": info.language,
-            "language_probability": info.language_probability,
-            "text": full_text,
-            "segments": seg_list,
-            "bytes_received": len(audio_data),
-            "mock": False
-        }
+        # Only send if text changed (optional optimization, but good for logs)
+        if full_text:
+            print(f"[WS] Partial: {full_text}")
+            await websocket.send_json({
+                "type": "partial_result",
+                "session_id": session_id,
+                "text": full_text
+            })
+            
+    except Exception as e:
+        print(f"[WS] Partial transcription error: {e}")
+
+async def transcribe_final(websocket: WebSocket, audio_data: bytes, language: str, session_id: str):
+    """Perform final transcription"""
+    if model is None:
+        return
+
+    try:
+        audio_np = np.frombuffer(audio_data, dtype=np.int16).flatten().astype(np.float32) / 32768.0
         
-    finally:
-        # Always clean up temp file
-        os.remove(tmp_path)
-        print("[WS] Cleaned up temp file")
-
-
-def create_no_audio_result(metadata: Dict[str, Any]) -> Dict[str, Any]:
-    """Create result for when no audio data is received"""
-    return {
-        "segment_id": metadata["segment_id"],
-        "start_ms": metadata["start_ms"],
-        "language": metadata["language"] or "en",
-        "language_probability": 0.0,
-        "text": "",
-        "segments": [],
-        "bytes_received": 0,
-        "error": "No audio data received"
-    }
-
-
-async def send_transcription_result(websocket: WebSocket, result: Dict[str, Any]):
-    """Send transcription result to client"""
-    print(f"[WS] Sending result: {result['text'][:100]}...")
-    await websocket.send_json(result)
-    await websocket.close()
-    print("[WS] WebSocket closed after sending result")
-
-
-async def send_error_result(websocket: WebSocket, error: Exception):
-    """Send error result to client"""
-    import traceback
-    traceback.print_exc()
-    
-    error_result = {
-        "segment_id": "",
-        "start_ms": 0,
-        "error": str(error),
-        "mock": False
-    }
-    
-    await websocket.send_json(error_result)
-    await websocket.close()
+        segments, info = model.transcribe(
+            audio_np,
+            language=language,
+            task="transcribe",
+            beam_size=5, # Better quality for final
+            best_of=5
+        )
+        
+        text_parts = [segment.text for segment in segments]
+        full_text = " ".join(part.strip() for part in text_parts).strip()
+        
+        print(f"[WS] Final: {full_text}")
+        await websocket.send_json({
+            "type": "final_result",
+            "session_id": session_id,
+            "text": full_text
+        })
+        
+    except Exception as e:
+         print(f"[WS] Final transcription error: {e}")
 
 
 # ============================================================================

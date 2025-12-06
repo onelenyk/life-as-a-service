@@ -57,6 +57,15 @@ implementation("com.github.gkonovalov.android-vad:webrtc:2.0.10")
             implementation(libs.ktor.client.contentNegotiation)
             implementation(libs.ktor.client.websockets)
             implementation(libs.ktor.serialization.kotlinx.json)
+            implementation(libs.ktor.client.websockets)
+            implementation(libs.ktor.serialization.kotlinx.json)
+            
+            // QRCode
+            implementation("androidx.camera:camera-camera2:1.4.0")
+            implementation("androidx.camera:camera-lifecycle:1.4.0")
+            implementation("androidx.camera:camera-view:1.4.0")
+            implementation("androidx.camera:camera-mlkit-vision:1.4.0")
+            implementation("com.google.mlkit:barcode-scanning:17.3.0")
         }
         commonMain.dependencies {
             implementation(compose.runtime)

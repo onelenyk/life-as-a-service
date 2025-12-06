@@ -94,6 +94,65 @@ fun BackendSetupScreen(
                 )
             }
         }
+        
+        // QR Code Connection
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Quick Connect", style = MaterialTheme.typography.titleSmall)
+                
+                Text(
+                    text = "Scan QR code from dashboard to connect",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // QR Scan Button
+                var showQrScanner by remember { mutableStateOf(false) }
+                val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                ) { isGranted ->
+                    if (isGranted) {
+                        showQrScanner = true
+                    }
+                }
+
+                Button(
+                    onClick = { permissionLauncher.launch(android.Manifest.permission.CAMERA) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF9C27B0)
+                    )
+                ) {
+                    Text("Scan QR Code")
+                }
+                
+                if (showQrScanner) {
+                    androidx.compose.ui.window.Dialog(onDismissRequest = { showQrScanner = false }) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(400.dp)
+                                .padding(16.dp),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+                        ) {
+                             dev.onelenyk.laas.ui.components.QRCodeScanner { result ->
+                                 showQrScanner = false
+                                 // Parse result "IP:PORT"
+                                 val parts = result.split(":")
+                                 if (parts.size >= 2) {
+                                     val host = parts[0]
+                                     val port = parts[1].toIntOrNull() ?: 8000
+                                     component.updateHost(host)
+                                     component.updatePort(port.toString())
+                                     // Trigger health check
+                                     component.testHttpHealth()
+                                 }
+                             }
+                        }
+                    }
+                }
+            }
+        }
 
         // Configuration Card
         Card(modifier = Modifier.fillMaxWidth()) {

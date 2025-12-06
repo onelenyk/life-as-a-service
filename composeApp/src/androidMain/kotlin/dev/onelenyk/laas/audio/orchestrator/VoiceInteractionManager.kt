@@ -59,7 +59,7 @@ class VoiceInteractionManager(
 
     // Debouncing to prevent rapid state transitions
     private var lastTransitionTime = 0L
-    private val MIN_TRANSITION_INTERVAL_MS = 1000L
+    private val MIN_TRANSITION_INTERVAL_MS = 300L
     @Volatile
     private var isTransitioning = false
     @Volatile

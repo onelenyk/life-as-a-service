@@ -21,12 +21,9 @@ RUN apt-get update && apt-get install -y \
 COPY requirements.txt .
 
 # Install Python dependencies with specific versions
+# Install Python dependencies from requirements.txt
 RUN pip install --no-cache-dir pip==25.3 && \
-    pip install --no-cache-dir \
-    fastapi==0.115.0 \
-    uvicorn[standard]==0.30.0 \
-    faster-whisper==1.0.0 \
-    python-dotenv==1.0.1
+    pip install --no-cache-dir -r requirements.txt
 
 # Copy application code
 COPY app/ ./app/
