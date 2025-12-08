@@ -19,6 +19,7 @@ import dev.onelenyk.laas.audio.reco.BuiltInSTTRecognizer
 import dev.onelenyk.laas.audio.reco.WhisperRecognizer
 import dev.onelenyk.laas.audio.reco.VoskRecognizer
 import dev.onelenyk.laas.audio.reco.CloudSTTRecognizer
+import dev.onelenyk.laas.data.config.AppConfig
 import dev.onelenyk.laas.audio.reco.CloudSTTConfig
 import dev.onelenyk.laas.audio.reco.CloudSTTConfigProvider
 import dev.onelenyk.laas.audio.reco.STTRecognizer
@@ -27,15 +28,17 @@ import dev.onelenyk.laas.audio.buffer.AudioRecorder
 import dev.onelenyk.laas.legacy.STTOrchestrator
 import dev.onelenyk.laas.audio.orchestrator.VoiceInteractionManager
 import dev.onelenyk.laas.audio.vad.VADController
+import dev.onelenyk.laas.audio.websocket.service.KtorWebSocketService
+import dev.onelenyk.laas.audio.websocket.service.WebSocketService
+import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
+import dev.onelenyk.laas.audio.websocket.state.WebSocketStateManager
 import dev.onelenyk.laas.legacy.VoiceActivityDetector
 import dev.onelenyk.laas.data.database.AppDatabase
 import dev.onelenyk.laas.data.repository.TranscriptionRepository
+import dev.onelenyk.laas.data.repository.RecordingRepository
 import dev.onelenyk.laas.navigation.DefaultHistoryComponent
 import dev.onelenyk.laas.navigation.HistoryComponent
 
-import dev.onelenyk.laas.audio.websocket.WebSocketService
-import dev.onelenyk.laas.audio.websocket.KtorWebSocketService
-import dev.onelenyk.laas.audio.websocket.WebSocketRepository
 
 val appModule = module {
     single<PermissionData> { DefaultPermissionData() }
@@ -60,7 +63,8 @@ val appModule = module {
 
     // WebSocket
     single<WebSocketService> { KtorWebSocketService(get()) }
-    single { WebSocketRepository(get()) }
+    single { WebSocketStateManager() }
+    single<WebSocketAudioManager> { WebSocketAudioManager(get()) }
     
     // STT Recognizers
     single { VoskRecognizer(androidApplication()) }
@@ -71,11 +75,14 @@ val appModule = module {
     // Active STT Recognizer - switch between recognizers here
     single<STTRecognizer> { get<CloudSTTRecognizer>() } // Using Cloud STT for testing
     
+    // Audio
     single { AudioBuffer(capacity = 16000 * 5) } // 5 seconds of 16kHz 16-bit mono audio
     single { AudioRecorder(androidApplication() as Context, get<AudioBuffer>(), get<PermissionData>()) }
     single { VADController(androidApplication() as Context, get<PermissionData>(), get<AudioRecorder>()) }
-    single { STTOrchestrator(get<BuiltInSTTRecognizer>(), get<VADController>(), get<TranscriptionRepository>()) }
-    single { VoiceInteractionManager(get<AudioRecorder>(), get<VADController>(), get<STTRecognizer>(), get<TranscriptionRepository>(), androidApplication()) }
+    single { VoiceInteractionManager(get<AudioRecorder>(), get<VADController>(), get<STTRecognizer>(), get<TranscriptionRepository>(), get<RecordingRepository>(), androidApplication()) }
+    // Data
+    single { AppConfig(androidApplication()) }
     single { AppDatabase.getDatabase(androidApplication()) }
     single { TranscriptionRepository(get<AppDatabase>()) }
+    single { RecordingRepository(get<AppDatabase>()) }
 }

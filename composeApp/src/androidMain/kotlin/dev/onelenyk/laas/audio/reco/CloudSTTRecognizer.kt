@@ -2,9 +2,20 @@ package dev.onelenyk.laas.audio.reco
 
 import android.util.Log
 import dev.onelenyk.laas.audio.websocket.*
+import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
+import dev.onelenyk.laas.audio.websocket.messages.ConnectionState
+import dev.onelenyk.laas.audio.websocket.messages.ErrorMessage
+import dev.onelenyk.laas.audio.websocket.messages.FinalResultMessage
+import dev.onelenyk.laas.audio.websocket.messages.PartialResultMessage
+import dev.onelenyk.laas.audio.websocket.messages.SessionFinishedMessage
+import dev.onelenyk.laas.audio.websocket.messages.SessionStartedMessage
+import dev.onelenyk.laas.audio.websocket.messages.WebSocketMessage
+import dev.onelenyk.laas.audio.websocket.messages.WebSocketMessageHandler
 import kotlinx.coroutines.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
 
 @Serializable
 data class STTMetadata(
@@ -37,11 +48,11 @@ data class STTResponseSegment(
  * WebSocket lifecycle is managed externally (e.g., in MainActivity)
  * This recognizer only sends audio if WebSocket is connected
  */
-class CloudSTTRecognizer : STTRecognizer, WebSocketMessageHandler {
+class CloudSTTRecognizer : STTRecognizer, WebSocketMessageHandler, KoinComponent {
 
     private val tag = "CloudSTTRecognizer"
     private val json = Json { ignoreUnknownKeys = true }
-    private val webSocketManager = WebSocketAudioManager.getInstance()
+    private val webSocketManager: WebSocketAudioManager by inject()
     
     private var resultListener: ((String) -> Unit)? = null
     private var partialResultListener: ((String) -> Unit)? = null
@@ -100,7 +111,7 @@ class CloudSTTRecognizer : STTRecognizer, WebSocketMessageHandler {
 
     private fun startMessageCollection() {
         messageCollectionJob = scope.launch {
-            webSocketManager.messages.collect { message ->
+            webSocketManager.messages.collect { message: WebSocketMessage ->
                 try {
                     onMessage(message)
                 } catch (e: Exception) {
@@ -110,7 +121,7 @@ class CloudSTTRecognizer : STTRecognizer, WebSocketMessageHandler {
         }
         
         scope.launch {
-            webSocketManager.connectionState.collect { state ->
+            webSocketManager.connectionState.collect { state: ConnectionState ->
                 updateConnectionState(state)
             }
         }
@@ -126,7 +137,9 @@ class CloudSTTRecognizer : STTRecognizer, WebSocketMessageHandler {
 
         scope.launch {
             try {
-                webSocketManager.sendShortArray(buffer)
+                // Use binary frames with audioId (use sessionId as default audioId for now)
+                val audioId = currentAudioId ?: java.util.UUID.randomUUID()
+                webSocketManager.sendShortArrayBinary(audioId, buffer)
             } catch (e: Exception) {
                 Log.e(tag, "Error sending audio chunk", e)
                 withContext(Dispatchers.Main) {
@@ -134,6 +147,21 @@ class CloudSTTRecognizer : STTRecognizer, WebSocketMessageHandler {
                 }
             }
         }
+    }
+
+    /**
+     * Set the audioId for the current recording session.
+     * Call this before starting recognition to group audio chunks.
+     */
+    private var currentAudioId: java.util.UUID? = null
+    
+    fun setAudioId(audioId: java.util.UUID) {
+        currentAudioId = audioId
+        Log.d(tag, "Set audioId: $audioId")
+    }
+    
+    fun clearAudioId() {
+        currentAudioId = null
     }
 
     override fun stopRecognition() {
@@ -148,10 +176,12 @@ class CloudSTTRecognizer : STTRecognizer, WebSocketMessageHandler {
         when (message) {
             is SessionStartedMessage -> {
                 Log.d(tag, "Session started: ${message.sessionId}")
-                updateConnectionState(ConnectionState(
-                    isConnected = true,
-                    sessionId = message.sessionId
-                ))
+                updateConnectionState(
+                    ConnectionState(
+                        isConnected = true,
+                        sessionId = message.sessionId
+                    )
+                )
             }
             is PartialResultMessage -> {
                 Log.d(tag, "Partial result: ${message.text}")

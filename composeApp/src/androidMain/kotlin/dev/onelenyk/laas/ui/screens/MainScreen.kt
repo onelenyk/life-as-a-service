@@ -39,6 +39,12 @@ import java.lang.Math.random
 import kotlin.math.cos
 import kotlin.math.sin
 import dev.onelenyk.laas.ui.components.TranscriptionItem
+import dev.onelenyk.laas.ui.components.ConnectionStatusRow
+import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(component: MainComponent) {
@@ -53,27 +59,6 @@ fun MainScreen(component: MainComponent) {
                     titleContentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 actions = {
-                    IconButton(onClick = component::onBackendSetupClick) {
-                        Icon(
-                            imageVector = Icons.Filled.Cloud,
-                            contentDescription = "Backend Setup",
-                            tint = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
-                    IconButton(onClick = component::onModelSetupClick) {
-                        Icon(
-                            imageVector = Icons.Filled.Settings,
-                            contentDescription = "Model Setup",
-                            tint = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
-                    IconButton(onClick = component::onHistoryClick) {
-                        Icon(
-                            imageVector = Icons.Filled.History,
-                            contentDescription = "History",
-                            tint = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
                     IconButton(onClick = component::onClearHistoryClick) {
                         Icon(
                             imageVector = Icons.Filled.Delete,
@@ -92,6 +77,11 @@ fun MainScreen(component: MainComponent) {
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // WebSocket Connection Status
+            ConnectionStatusRow(
+                modifier = Modifier.padding(bottom = 16.dp)
+            )
+            
             // Status Card
             Card(
                 modifier = Modifier
@@ -104,22 +94,6 @@ fun MainScreen(component: MainComponent) {
                     Text("Status", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Whisper model loading status
-                    if (model.modelLoadingFraction in 0f..0.999f) {
-                        Text(
-                            text = model.modelLoadingMessage.ifBlank { "Loading speech model..." },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        LinearProgressIndicator(
-                            progress = { model.modelLoadingFraction.coerceIn(0f, 1f) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
                     Text(
                         when (model.voiceState) {
                             VoiceInteractionState.IDLE -> "Idle - Press mic to start"
@@ -127,6 +101,24 @@ fun MainScreen(component: MainComponent) {
                             VoiceInteractionState.RECOGNIZING -> "Recognizing..."
                         }
                     )
+                    
+                    // Show duration when recording
+                    if (model.voiceState != VoiceInteractionState.IDLE && model.recordingDuration > 0) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val seconds = model.recordingDuration / 1000
+                        val minutes = seconds / 60
+                        val remainingSeconds = seconds % 60
+                        val durationText = if (minutes > 0) {
+                            "%02d:%02d".format(minutes, remainingSeconds)
+                        } else {
+                            "${remainingSeconds}s"
+                        }
+                        Text(
+                            text = "Duration: $durationText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     
                     if (model.voiceState != VoiceInteractionState.IDLE) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -335,7 +327,7 @@ fun MainScreen(component: MainComponent) {
                             index = itemIndex,
                             modifier = Modifier.padding(bottom = 8.dp),
                             onTranscribeClick = { component.onTranscribeClick(it) },
-                            isTranscribing = model.transcribingId == item.id
+                            isTranscribing = item.state == "TRANSCRIBING"
                         )
                     }
                 }

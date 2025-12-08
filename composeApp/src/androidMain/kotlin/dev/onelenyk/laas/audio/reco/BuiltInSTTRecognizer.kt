@@ -13,6 +13,7 @@ import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@Deprecated("Use CloudSTTRecognizer for real-time transcription", ReplaceWith("CloudSTTRecognizer"))
 class BuiltInSTTRecognizer(private val context: Context) : STTRecognizer, RecognitionListener {
 
     private var speechRecognizer: SpeechRecognizer? = null

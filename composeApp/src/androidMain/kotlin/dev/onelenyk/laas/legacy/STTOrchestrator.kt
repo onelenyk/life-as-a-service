@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 
+@Deprecated("Use VoiceInteractionManager instead", ReplaceWith("dev.onelenyk.laas.audio.orchestrator.VoiceInteractionManager"))
 class STTOrchestrator(
     private val builtInSTTRecognizer: BuiltInSTTRecognizer,
     private val vadController: VADController,

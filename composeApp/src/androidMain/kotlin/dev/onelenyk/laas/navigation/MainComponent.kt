@@ -15,9 +15,12 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
-import dev.onelenyk.laas.audio.websocket.WebSocketAudioManager
+import kotlinx.coroutines.isActive
+import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
 import android.util.Log
 import java.io.File
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
 
 interface MainComponent {
     val model: Value<Model>
@@ -34,11 +37,8 @@ interface MainComponent {
         val transcriptionHistory: List<Transcription>,
         val voiceState: VoiceInteractionState,
         val rmsDb: Float,
-        val vadRmsDb: Float,
         val permissionStatus: PermissionStatus,
-        val modelLoadingFraction: Float,
-        val modelLoadingMessage: String,
-        val transcribingId: Long = -1L  // -1 means no active transcription
+        val recordingDuration: Long = 0L  // Duration in milliseconds
     )
 }
 
@@ -53,11 +53,13 @@ class DefaultMainComponent(
     private val onNavigateToModelSetup: () -> Unit,
     private val onNavigateToBackendSetup: () -> Unit,
     private val onNavigateToHistory: () -> Unit
-) : MainComponent, ComponentContext by componentContext {
+) : MainComponent, ComponentContext by componentContext, KoinComponent {
     private val tag = "MainComponent"
-    private val webSocketManager = WebSocketAudioManager.getInstance()
+    private val webSocketManager: WebSocketAudioManager by inject()
 
     private val scope = coroutineScope
+    private var recordingStartTime: Long = 0L
+    private var durationUpdateJob: kotlinx.coroutines.Job? = null
 
     // Buffer for the latest non-empty transcription during a recognition session.
     // We persist it to history once when recognition completes.
@@ -69,10 +71,7 @@ class DefaultMainComponent(
             transcriptionHistory = emptyList(),
             voiceState = VoiceInteractionState.IDLE,
             rmsDb = 0f,
-            vadRmsDb = 0f,
-            permissionStatus = permissionData.permissionStatus.value,
-            modelLoadingFraction = 0f,
-            modelLoadingMessage = ""
+            permissionStatus = permissionData.permissionStatus.value
         )
     )
     override val model: Value<MainComponent.Model> = _model
@@ -89,6 +88,31 @@ class DefaultMainComponent(
         // Listen to voice state changes (Decompose Value)
         voiceInteractionManager.state.subscribe { state ->
             _model.update { it.copy(voiceState = state) }
+
+            when (state) {
+                VoiceInteractionState.IDLE -> {
+                    // Stop duration tracking
+                    durationUpdateJob?.cancel()
+                    durationUpdateJob = null
+                    _model.update { it.copy(recordingDuration = 0L) }
+                }
+                VoiceInteractionState.LISTENING -> {
+                    // Start duration tracking if not already started
+                    if (durationUpdateJob == null) {
+                        recordingStartTime = System.currentTimeMillis()
+                        durationUpdateJob = scope.launch {
+                            while (isActive) {
+                                val duration = System.currentTimeMillis() - recordingStartTime
+                                _model.update { it.copy(recordingDuration = duration) }
+                                kotlinx.coroutines.delay(100) // Update every 100ms
+                            }
+                        }
+                    }
+                }
+                VoiceInteractionState.RECOGNIZING -> {
+                    // Continue duration tracking (already started in LISTENING)
+                }
+            }
 
             // When we leave RECOGNIZING (back to LISTENING or IDLE),
             // persist the last buffered non-empty transcription once.
@@ -114,17 +138,9 @@ class DefaultMainComponent(
             }
         }
 
-        // Listen to RMS levels (Decompose Value)
+        // Listen to RMS levels (Decompose Values)
         voiceInteractionManager.rmsDb.subscribe { rms ->
             _model.update { it.copy(rmsDb = rms) }
-        }
-
-        // Listen to model loading progress (Decompose Values)
-        voiceInteractionManager.modelLoadingFraction.subscribe { fraction ->
-            _model.update { it.copy(modelLoadingFraction = fraction) }
-        }
-        voiceInteractionManager.modelLoadingMessage.subscribe { message ->
-            _model.update { it.copy(modelLoadingMessage = message) }
         }
         
         // Listen to history changes
@@ -181,7 +197,6 @@ class DefaultMainComponent(
         val id = transcription.id
 
         scope.launch {
-            _model.update { it.copy(transcribingId = id) }
             try {
                 // Check connection
                 if (!webSocketManager.isConnected()) {
@@ -221,7 +236,7 @@ class DefaultMainComponent(
                 Log.e(tag, "Transcription failed for $id", e)
                 transcriptionRepository.updateTranscription(id, state = "ERROR")
             } finally {
-                _model.update { it.copy(transcribingId = -1L) }
+                // Transcription state is managed by the transcription itself
             }
         }
     }

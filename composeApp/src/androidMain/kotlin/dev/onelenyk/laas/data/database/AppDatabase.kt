@@ -4,11 +4,15 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import android.content.Context
 import androidx.room.Room
-import androidx.room.TypeConverters
 
-@Database(entities = [Transcription::class], version = 2, exportSchema = false)
+@Database(
+    entities = [Transcription::class, Recording::class], 
+    version = 3, 
+    exportSchema = false
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun transcriptionDao(): TranscriptionDao
+    abstract fun recordingDao(): RecordingDao
 
     companion object {
         @Volatile

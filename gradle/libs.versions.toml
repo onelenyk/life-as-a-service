@@ -1,5 +1,5 @@
 [versions]
-android-gradle-plugin = "8.5.0"
+android-gradle-plugin = "8.13.1"
 android-minSdk = "33"
 android-compileSdk = "34"
 android-targetSdk = "34"
@@ -21,6 +21,7 @@ appcompat = "1.7.1"
 material = "1.12.0"
 ktor = "2.3.4"
 whisperkit = "0.3.3"
+datastoreCore = "1.2.0"
 
 [libraries]
 ktor-client-android = { module = "io.ktor:ktor-client-android", version.ref = "ktor" }
@@ -50,6 +51,7 @@ androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-co
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 whisperkit = { module = "com.argmaxinc:whisperkit", version.ref = "whisperkit" }
+androidx-datastore-core = { group = "androidx.datastore", name = "datastore-core", version.ref = "datastoreCore" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "android-gradle-plugin" }

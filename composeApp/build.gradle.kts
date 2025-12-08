@@ -66,6 +66,9 @@ implementation("com.github.gkonovalov.android-vad:webrtc:2.0.10")
             implementation("androidx.camera:camera-view:1.4.0")
             implementation("androidx.camera:camera-mlkit-vision:1.4.0")
             implementation("com.google.mlkit:barcode-scanning:17.3.0")
+            
+            // DataStore
+            implementation("androidx.datastore:datastore-preferences:1.1.1")
         }
         commonMain.dependencies {
             implementation(compose.runtime)

@@ -4,7 +4,7 @@ import android.util.Log
 import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.value.Value
 import com.arkivanov.decompose.value.MutableValue
-import dev.onelenyk.laas.audio.websocket.WebSocketAudioManager
+import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
 import dev.onelenyk.laas.data.database.Transcription
 import dev.onelenyk.laas.data.repository.TranscriptionRepository
 import kotlinx.coroutines.CoroutineScope
@@ -19,7 +19,6 @@ import java.io.File
 
 interface HistoryComponent {
     val transcriptions: Value<List<Transcription>>
-    val transcribingId: Value<Long>  // -1 means no active transcription
     fun deleteAll()
     fun transcribeAudio(transcription: Transcription)
 }
@@ -30,11 +29,10 @@ class DefaultHistoryComponent(
     private val tag = "HistoryComponent"
 
     private val repository: TranscriptionRepository by inject()
-    private val webSocketManager = WebSocketAudioManager.getInstance()
+    private val webSocketManager: WebSocketAudioManager by inject()
     private val componentScope = CoroutineScope(Dispatchers.Main)
 
     override val transcriptions = MutableValue(emptyList<Transcription>())
-    override val transcribingId = MutableValue(-1L)
 
     init {
         repository.getAllTranscriptions()
@@ -53,7 +51,6 @@ class DefaultHistoryComponent(
         val id = transcription.id
 
         componentScope.launch {
-            transcribingId.value = id
             try {
                 // Check connection
                 if (!webSocketManager.isConnected()) {
@@ -93,7 +90,7 @@ class DefaultHistoryComponent(
                 Log.e(tag, "Transcription failed for $id", e)
                 repository.updateTranscription(id, state = "ERROR")
             } finally {
-                transcribingId.value = -1L
+                // Transcription state is managed by the transcription itself
             }
         }
     }

@@ -4,8 +4,8 @@
 This document defines the complete contract between the Android app and the STT (Speech-to-Text) backend server using WebSocket communication.
 
 **Protocol**: WebSocket (ws:// or wss://)  
-**Message Format**: JSON  
-**Audio Format**: Base64-encoded WAV (16kHz, 16-bit, mono)
+**Message Format**: JSON (session start) + Binary frames (audio)  
+**Audio Format**: Raw PCM (16kHz, 16-bit, mono) with UUID header
 
 ---
 
@@ -16,18 +16,18 @@ sequenceDiagram
     participant App
     participant Backend
     
-    App->>Backend: WebSocket Connect (ws://host:port/ws)
+    App->>Backend: WebSocket Connect (ws://host:port/ws/stt)
     Backend->>App: Connection Established
-    App->>Backend: SessionConfig (language, model)
-    Backend->>App: SessionStarted (sessionId)
+    App->>Backend: start_session (JSON)
+    Backend->>App: session_started (JSON)
     
     loop Audio Streaming
-        App->>Backend: AudioData (base64, sequence, isFinal)
-        Backend->>App: PartialResult (text) [optional]
+        App->>Backend: Binary Frame [UUID + audio]
+        Backend->>App: partial_result (JSON) [optional]
     end
     
-    App->>Backend: AudioData (isFinal=true)
-    Backend->>App: FinalResult (text)
+    App->>Backend: Binary Frame [all zeros UUID]
+    Backend->>App: final_result (JSON)
     
     Note over App,Backend: Session can continue or disconnect
     
@@ -41,175 +41,140 @@ sequenceDiagram
 
 ### 1. App → Backend Messages
 
-#### SessionConfig
+#### start_session
 **Purpose**: Initialize a new STT session with configuration  
-**When**: Immediately after WebSocket connection established
+**When**: Immediately after WebSocket connection established  
+**Format**: JSON text frame
 
 ```json
 {
-  "type": "session_config",
-  "language": "uk",
-  "model": "base"
+  "type": "start_session",
+  "session_id": "550e8400-e29b-41d4-a716-446655440000",
+  "config": {
+    "language": "uk",
+    "start_ms": 0
+  }
 }
 ```
 
 **Fields**:
-- `type`: Always `"session_config"`
-- `language`: Language code (e.g., "uk", "en", "ru")
-- `model`: Model size ("tiny", "base", "small", "medium", "large")
+- `type`: Always `"start_session"`
+- `session_id`: Unique session identifier (UUID)
+- `config.language`: Language code (e.g., "uk", "en", null)
+- `config.start_ms`: Start timestamp in milliseconds
 
-**Expected Response**: `SessionStarted`
+**Expected Response**: `session_started`
 
 ---
 
-#### AudioData
+#### Audio Binary Frame
 **Purpose**: Send audio chunk for transcription  
-**When**: During active session, for each audio buffer
+**When**: During active session, for each audio buffer  
+**Format**: Binary frame with UUID header
 
-```json
-{
-  "type": "audio_data",
-  "audio": "UklGRiQAAABXQVZFZm10IBAAAAABAAEA...",
-  "sequence": 42,
-  "isFinal": false
-}
+```
+[16 bytes UUID] + [audio data bytes]
 ```
 
-**Fields**:
-- `type`: Always `"audio_data"`
-- `audio`: Base64-encoded WAV audio data
-- `sequence`: Incrementing sequence number (starts at 0)
-- `isFinal`: `true` for last chunk, `false` otherwise
+**Structure**:
+- **Header**: 16 bytes (128-bit UUID)
+- **Audio Data**: Raw PCM audio (16kHz, 16-bit, mono)
+
+**Special End Signal**: All zeros UUID (16 bytes of 0x00) signals end of session
 
 **Expected Response**: 
-- `PartialResult` (optional, during streaming)
-- `FinalResult` (when `isFinal=true`)
-
----
-
-#### TestMessage
-**Purpose**: Test connection and verify backend is responsive  
-**When**: During connection testing
-
-```json
-{
-  "type": "test",
-  "message": "ping"
-}
-```
-
-**Fields**:
-- `type`: Always `"test"`
-- `message`: Test payload (typically "ping")
-
-**Expected Response**: `TestResponse`
+- `partial_result` (optional, during streaming)
+- `final_result` (after end signal)
 
 ---
 
 ### 2. Backend → App Messages
 
-#### SessionStarted
+#### session_started
 **Purpose**: Confirm session initialization  
-**When**: After receiving `SessionConfig`
+**When**: After receiving `start_session`
 
 ```json
 {
   "type": "session_started",
-  "sessionId": "550e8400-e29b-41d4-a716-446655440000",
-  "language": "uk",
-  "model": "base"
+  "session_id": "550e8400-e29b-41d4-a716-446655440000"
 }
 ```
 
 **Fields**:
 - `type`: Always `"session_started"`
-- `sessionId`: Unique session identifier (UUID)
-- `language`: Confirmed language
-- `model`: Confirmed model
+- `session_id`: Echoed session identifier
 
-**App Action**: Store sessionId, mark session as active
+**App Action**: Mark session as active, start streaming audio
 
 ---
 
-#### PartialResult
+#### partial_result
 **Purpose**: Provide intermediate transcription results  
 **When**: During audio streaming (optional, backend may skip)
 
 ```json
 {
   "type": "partial_result",
-  "text": "привіт як спра",
-  "confidence": 0.85
+  "session_id": "550e8400-e29b-41d4-a716-446655440000",
+  "audio_id": "123e4567-e89b-12d3-a456-426614174000",
+  "text": "привіт як спра"
 }
 ```
 
 **Fields**:
 - `type`: Always `"partial_result"`
+- `session_id`: Session identifier
+- `audio_id`: UUID from binary frame header
 - `text`: Partial transcription text
-- `confidence`: Confidence score (0.0-1.0, optional)
 
 **App Action**: Display as interim result, update UI
 
 ---
 
-#### FinalResult
+#### final_result
 **Purpose**: Provide final transcription result  
-**When**: After receiving `AudioData` with `isFinal=true`
+**When**: After receiving end signal (all zeros UUID)
 
 ```json
 {
   "type": "final_result",
-  "text": "привіт як справи",
-  "confidence": 0.92
+  "session_id": "550e8400-e29b-41d4-a716-446655440000",
+  "audio_id": "123e4567-e89b-12d3-a456-426614174000",
+  "text": "привіт як справи"
 }
 ```
 
 **Fields**:
 - `type`: Always `"final_result"`
+- `session_id`: Session identifier
+- `audio_id`: Last audio UUID before end signal
 - `text`: Final transcription text
-- `confidence`: Confidence score (0.0-1.0, optional)
 
 **App Action**: Display as final result, save to database
 
 ---
 
-#### ErrorMessage
+#### error
 **Purpose**: Report errors during processing  
 **When**: Any error occurs (invalid config, processing failure, etc.)
 
 ```json
 {
   "type": "error",
-  "error": "Invalid language code: xyz",
-  "code": "INVALID_LANGUAGE"
+  "session_id": "550e8400-e29b-41d4-a716-446655440000",
+  "audio_id": "123e4567-e89b-12d3-a456-426614174000",
+  "error": "Processing error occurred"
 }
 ```
 
 **Fields**:
 - `type`: Always `"error"`
+- `session_id`: Session identifier
+- `audio_id`: Audio UUID (if applicable)
 - `error`: Human-readable error description
-- `code`: Error code (optional)
 
 **App Action**: Display error to user, log, potentially disconnect
-
----
-
-#### TestResponse
-**Purpose**: Respond to test message  
-**When**: After receiving `TestMessage`
-
-```json
-{
-  "type": "test_response",
-  "message": "pong"
-}
-```
-
-**Fields**:
-- `type`: Always `"test_response"`
-- `message`: Echo or response payload
-
-**App Action**: Confirm backend is responsive
 
 ---
 
@@ -218,52 +183,41 @@ sequenceDiagram
 ### Scenario 1: Successful Transcription
 
 ```
-1. App connects to ws://backend:8000/ws
-2. App → Backend: SessionConfig {language: "uk", model: "base"}
-3. Backend → App: SessionStarted {sessionId: "abc-123"}
-4. App → Backend: AudioData {sequence: 0, isFinal: false}
-5. Backend → App: PartialResult {text: "при"}
-6. App → Backend: AudioData {sequence: 1, isFinal: false}
-7. Backend → App: PartialResult {text: "привіт"}
-8. App → Backend: AudioData {sequence: 2, isFinal: true}
-9. Backend → App: FinalResult {text: "привіт як справи"}
+1. App connects to ws://backend:8000/ws/stt
+2. App → Backend: start_session {session_id: "abc-123", config: {language: "uk"}}
+3. Backend → App: session_started {session_id: "abc-123"}
+4. App → Backend: Binary Frame [UUID: "audio-1" + audio data]
+5. Backend → App: partial_result {text: "при"}
+6. App → Backend: Binary Frame [UUID: "audio-2" + audio data]
+7. Backend → App: partial_result {text: "привіт"}
+8. App → Backend: Binary Frame [all zeros UUID]
+9. Backend → App: final_result {text: "привіт як справи"}
 10. App disconnects or continues session
 ```
 
 ---
 
-### Scenario 2: Connection Test
+### Scenario 2: Error Handling
 
 ```
-1. App connects to ws://backend:8000/ws
-2. App → Backend: TestMessage {message: "ping"}
-3. Backend → App: TestResponse {message: "pong"}
-4. App disconnects
-```
-
----
-
-### Scenario 3: Error Handling
-
-```
-1. App connects to ws://backend:8000/ws
-2. App → Backend: SessionConfig {language: "invalid", model: "base"}
-3. Backend → App: ErrorMessage {error: "Invalid language", code: "INVALID_LANGUAGE"}
+1. App connects to ws://backend:8000/ws/stt
+2. App → Backend: start_session {session_id: "abc-123", config: {language: "invalid"}}
+3. Backend → App: error {error: "Invalid language", session_id: "abc-123"}
 4. App displays error and disconnects
 ```
 
 ---
 
-### Scenario 4: Streaming Without Partials
+### Scenario 3: Streaming Without Partials
 
 ```
-1. App connects to ws://backend:8000/ws
-2. App → Backend: SessionConfig {language: "uk", model: "base"}
-3. Backend → App: SessionStarted {sessionId: "abc-123"}
-4. App → Backend: AudioData {sequence: 0, isFinal: false}
-5. App → Backend: AudioData {sequence: 1, isFinal: false}
-6. App → Backend: AudioData {sequence: 2, isFinal: true}
-7. Backend → App: FinalResult {text: "привіт як справи"}
+1. App connects to ws://backend:8000/ws/stt
+2. App → Backend: start_session {session_id: "abc-123", config: {language: "uk"}}
+3. Backend → App: session_started {session_id: "abc-123"}
+4. App → Backend: Binary Frame [UUID: "audio-1" + audio data]
+5. App → Backend: Binary Frame [UUID: "audio-2" + audio data]
+6. App → Backend: Binary Frame [all zeros UUID]
+7. Backend → App: final_result {text: "привіт як справи"}
    (No partial results sent)
 ```
 
@@ -303,26 +257,29 @@ DISCONNECTED → CONNECTING → CONNECTED → SESSION_ACTIVE → DISCONNECTED
 
 ## Audio Requirements
 
-**Format**: WAV (RIFF)  
+**Format**: Raw PCM  
 **Sample Rate**: 16000 Hz  
 **Bit Depth**: 16-bit  
 **Channels**: 1 (mono)  
-**Encoding**: PCM  
-**Transport**: Base64-encoded
+**Encoding**: Signed integer  
+**Transport**: Binary WebSocket frame with UUID header
 
-**Example WAV Header**:
+**Binary Frame Structure**:
 ```
-RIFF....WAVE
-fmt ....
-data....
-[audio samples]
+[16 bytes: UUID header] + [N bytes: audio data]
 ```
+
+**UUID Header Format**:
+- Most significant 8 bytes: Big-endian unsigned long
+- Least significant 8 bytes: Big-endian unsigned long
+
+**End Session Signal**: 16 bytes of 0x00 (all zeros UUID)
 
 ---
 
 ## Connection Parameters
 
-**URL Format**: `ws[s]://host:port/ws`  
+**URL Format**: `ws[s]://host:port/ws/stt`  
 **Default Port**: 8000  
 **Timeout**: 10 seconds for connection  
 **Keepalive**: Recommended (ping/pong)  
@@ -333,17 +290,17 @@ data....
 ## Best Practices
 
 ### App Side
-1. **Sequence Numbers**: Always increment, start at 0
-2. **Final Flag**: Set `isFinal=true` only on last chunk
-3. **Error Handling**: Always handle `ErrorMessage`
+1. **UUID Generation**: Use proper UUID for each audio chunk
+2. **End Signal**: Send all zeros UUID to signal completion
+3. **Error Handling**: Always handle `error` messages
 4. **Timeouts**: Implement timeout for responses
 5. **Reconnection**: Use exponential backoff
-6. **Logging**: Log all messages for debugging
+6. **Audio Format**: Ensure 16kHz, 16-bit, mono PCM
 
 ### Backend Side
 1. **Session Management**: Clean up expired sessions
 2. **Partial Results**: Send if available, but optional
 3. **Error Messages**: Always include descriptive error
-4. **Validation**: Validate all incoming messages
+4. **UUID Tracking**: Track audio_id for debugging
 5. **Rate Limiting**: Protect against abuse
-6. **Logging**: Log all sessions and errors
+6. **Logging**: Log all sessions and audio chunks

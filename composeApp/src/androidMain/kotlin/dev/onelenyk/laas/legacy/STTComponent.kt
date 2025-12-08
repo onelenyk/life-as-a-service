@@ -8,6 +8,7 @@ import dev.onelenyk.laas.legacy.STTState
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
+@Deprecated("Use VoiceInteractionManager and MainComponent instead", ReplaceWith("dev.onelenyk.laas.audio.orchestrator.VoiceInteractionManager"))
 interface STTComponent {
     val transcribedText: Value<String>
     val partialTranscribedText: Value<String>
@@ -19,6 +20,7 @@ interface STTComponent {
     fun navigateToHistory()
 }
 
+@Deprecated("Use VoiceInteractionManager and MainComponent instead", ReplaceWith("dev.onelenyk.laas.audio.orchestrator.VoiceInteractionManager"))
 class DefaultSTTComponent(
     componentContext: ComponentContext,
     private val onNavigateToHistory: () -> Unit

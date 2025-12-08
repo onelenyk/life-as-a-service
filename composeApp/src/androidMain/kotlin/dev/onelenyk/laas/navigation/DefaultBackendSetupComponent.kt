@@ -3,11 +3,24 @@ package dev.onelenyk.laas.navigation
 import androidx.compose.runtime.*
 import dev.onelenyk.laas.audio.reco.*
 import dev.onelenyk.laas.audio.websocket.*
+import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
 import dev.onelenyk.laas.ui.screens.*
+import dev.onelenyk.laas.data.config.AppConfig
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import android.content.Context
+import dev.onelenyk.laas.audio.websocket.messages.WebSocketMessage
+import dev.onelenyk.laas.audio.websocket.messages.ConnectionState
+import dev.onelenyk.laas.audio.websocket.messages.ErrorMessage
+import dev.onelenyk.laas.audio.websocket.messages.FinalResultMessage
+import dev.onelenyk.laas.audio.websocket.messages.PartialResultMessage
+import dev.onelenyk.laas.audio.websocket.messages.SessionConfig
+import dev.onelenyk.laas.audio.websocket.messages.SessionFinishedMessage
+import dev.onelenyk.laas.audio.websocket.messages.SessionStartedMessage
+import dev.onelenyk.laas.data.config.getBackendConfig
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
 
 /**
  * Default implementation of BackendSetupComponent
@@ -16,10 +29,11 @@ import android.content.Context
 class DefaultBackendSetupComponent(
     private val httpClient: HttpClient,
     private val context: Context,
-) : BackendSetupComponent {
+) : BackendSetupComponent, KoinComponent {
     
+    private val appConfig: AppConfig by inject()
+    private val webSocketManager: WebSocketAudioManager by inject()
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private val webSocketManager = WebSocketAudioManager.getInstance()
     
     // State
     private val _config = mutableStateOf(BackendConfig())
@@ -41,14 +55,25 @@ class DefaultBackendSetupComponent(
     val logs: androidx.compose.runtime.State<List<String>> = _logs
 
     init {
-        // Load from provider
-        _config.value = fromCloudSTTConfig(CloudSTTConfigProvider.config)
+        // Load config from local storage using clean extension function
+        scope.launch {
+            appConfig.getBackendConfig().collect { config ->
+                _config.value = config
+            }
+        }
         
         // Listen to WebSocket connection state changes
         scope.launch {
             webSocketManager.connectionState.collect { state ->
                 _connectionState.value = state
                 addLog("Connection state: isConnected=${state.isConnected}, error=${state.lastError}")
+                
+                // Save config when successfully connected
+                if (state.isConnected) {
+                    val config = _config.value
+                    appConfig.saveHostConfig(config.host, config.port.toString(), config.useHttps)
+                    appConfig.saveLastConnected(config.host, config.port.toString())
+                }
             }
         }
 
@@ -93,7 +118,8 @@ class DefaultBackendSetupComponent(
                 val success = webSocketManager.connect(
                     host = cfg.host,
                     port = cfg.port,
-                    useHttps = cfg.useHttps
+                    useHttps = cfg.useHttps,
+                    config = SessionConfig(language = "uk", model = "base")
                 )
                 addLog("Connect result: $success")
             } catch (e: Exception) {
@@ -116,21 +142,25 @@ class DefaultBackendSetupComponent(
     override fun updateHost(host: String) {
         _config.value = _config.value.copy(host = host.trim())
         saveToProvider()
+        saveConfigToLocal()
     }
     
     override fun updatePort(port: String) {
         _config.value = _config.value.copy(port = port.toIntOrNull() ?: 8000)
         saveToProvider()
+        saveConfigToLocal()
     }
     
     override fun updateUseHttps(useHttps: Boolean) {
         _config.value = _config.value.copy(useHttps = useHttps)
         saveToProvider()
+        saveConfigToLocal()
     }
     
     override fun updateTransport(transport: TransportType) {
         _config.value = _config.value.copy(transport = transport)
         saveToProvider()
+        saveConfigToLocal()
     }
     
     override fun testHttpHealth() {
@@ -166,7 +196,8 @@ class DefaultBackendSetupComponent(
                         webSocketManager.connect(
                             host = cfg.host,
                             port = cfg.port,
-                            useHttps = cfg.useHttps
+                            useHttps = cfg.useHttps,
+                            config = SessionConfig(language = "uk", model = "base")
                         )
                     }
                 } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
@@ -238,7 +269,7 @@ class DefaultBackendSetupComponent(
                 var sessionStarted = false
                 try {
                     withTimeout(5000) { // 5 second timeout
-                        webSocketManager.messages.take(1).collect { message ->
+                        webSocketManager.messages.take(1).collect { message: WebSocketMessage ->
                             when (message) {
                                 is SessionStartedMessage -> {
                                     android.util.Log.d("BackendSetup", "Session started successfully: ${message.sessionId}")
@@ -321,7 +352,7 @@ class DefaultBackendSetupComponent(
                 
                 try {
                     withTimeout(10000) { // 10 second timeout for audio file
-                        webSocketManager.messages.take(1).collect { message ->
+                        webSocketManager.messages.take(1).collect { message: WebSocketMessage ->
                             when (message) {
                                 is PartialResultMessage -> {
                                     partialResults.add(message.text)
@@ -393,6 +424,36 @@ class DefaultBackendSetupComponent(
     
     private fun saveToProvider() {
         CloudSTTConfigProvider.updateConfig(toCloudSTTConfig())
+    }
+    
+    /**
+     * Save configuration to local storage
+     */
+    fun saveConfigToLocal() {
+        val config = _config.value
+        scope.launch {
+            appConfig.saveHostConfig(config.host, config.port.toString(), config.useHttps)
+        }
+    }
+    
+    /**
+     * Handle QR code scan result - save config and connect
+     */
+    fun handleQRScanResult(ip: String, port: String, useHttps: Boolean = false) {
+        _config.value = BackendConfig(
+            host = ip,
+            port = port.toIntOrNull() ?: 8000,
+            useHttps = useHttps,
+            transport = TransportType.WEBSOCKET
+        )
+        
+        // Save to local storage
+        scope.launch {
+            appConfig.saveHostConfig(ip, port, useHttps)
+        }
+        
+        // Update provider
+        saveToProvider()
     }
     
     private fun toCloudSTTConfig(): CloudSTTConfig {

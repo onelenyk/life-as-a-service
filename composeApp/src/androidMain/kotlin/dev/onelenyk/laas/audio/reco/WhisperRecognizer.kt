@@ -15,6 +15,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Paths
 
+@Deprecated("Use CloudSTTRecognizer for better performance", ReplaceWith("CloudSTTRecognizer"))
 class WhisperRecognizer(private val context: Context) : STTRecognizer {
 
     private var whisperJNI: WhisperJNI? = null

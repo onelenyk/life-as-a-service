@@ -14,7 +14,6 @@ import dev.onelenyk.laas.ui.components.TranscriptionItem
 @Composable
 fun HistoryScreen(component: HistoryComponent) {
     val transcriptions by component.transcriptions.subscribeAsState()
-    val transcribingId by component.transcribingId.subscribeAsState()
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text("Transcription History", style = MaterialTheme.typography.headlineMedium)
@@ -32,7 +31,7 @@ fun HistoryScreen(component: HistoryComponent) {
                         index = item.id.toInt(),
                         modifier = Modifier.padding(vertical = 4.dp),
                         onTranscribeClick = { component.transcribeAudio(it) },
-                        isTranscribing = transcribingId == item.id
+                        isTranscribing = item.state == "TRANSCRIBING"
                     )
                 }
             }

@@ -9,8 +9,10 @@ import com.arkivanov.decompose.router.slot.dismiss
 import com.arkivanov.decompose.router.stack.ChildStack
 import com.arkivanov.decompose.router.stack.StackNavigation
 import com.arkivanov.decompose.router.stack.childStack
+import com.arkivanov.decompose.router.stack.replaceAll
 import com.arkivanov.decompose.router.stack.pop
 import com.arkivanov.decompose.router.stack.push
+import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
 import dev.onelenyk.laas.audio.reco.VoskRecognizer
 import dev.onelenyk.laas.permissions.PermissionData
@@ -21,7 +23,6 @@ import android.content.Context
 import kotlinx.serialization.Serializable
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import dev.onelenyk.laas.legacy.STTComponent
 import dev.onelenyk.laas.legacy.DefaultSTTComponent
 import dev.onelenyk.laas.navigation.BackendSetupComponent
 import dev.onelenyk.laas.navigation.DefaultBackendSetupComponent
@@ -79,7 +80,6 @@ class RootComponent(
         when (config) {
             is Configuration.Main -> Child.Main(mainComponent(context))
             is Configuration.Settings -> Child.Settings(settingsComponent(context))
-            is Configuration.STT -> Child.STT(sttComponent(context))
             is Configuration.History -> Child.History(historyComponent(context))
             is Configuration.VoskModelSetup -> Child.VoskModelSetup(voskModelSetupComponent(context))
             is Configuration.BackendSetup -> Child.BackendSetup(backendSetupComponent(context))
@@ -112,12 +112,9 @@ class RootComponent(
     private fun settingsComponent(componentContext: ComponentContext): SettingsComponent =
         DefaultSettingsComponent(
             componentContext = componentContext,
-            onBack = { navigation.pop() }
-        )
-
-    private fun sttComponent(componentContext: ComponentContext): STTComponent =
-        DefaultSTTComponent(
-            componentContext = componentContext,
+            onBack = { /* No back needed for bottom tab */ },
+            onNavigateToCloud = { navigateToBackendSetup() },
+            onNavigateToVosk = { navigateToVoskModelSetup() },
             onNavigateToHistory = { navigation.push(Configuration.History) }
         )
 
@@ -151,7 +148,6 @@ class RootComponent(
     sealed class Child {
         data class Main(val component: MainComponent) : Child()
         data class Settings(val component: SettingsComponent) : Child()
-        data class STT(val component: STTComponent) : Child()
         data class History(val component: HistoryComponent) : Child()
         data class VoskModelSetup(val component: VoskModelSetupComponent) : Child()
         data class BackendSetup(val component: BackendSetupComponent) : Child()
@@ -164,12 +160,28 @@ class RootComponent(
         @Serializable
         data object Settings : Configuration()
         @Serializable
-        data object STT : Configuration()
-        @Serializable
         data object History : Configuration()
         @Serializable
         data object VoskModelSetup : Configuration()
         @Serializable
         data object BackendSetup : Configuration()
+    }
+
+    // Bottom tab configurations
+    sealed class BottomTabConfig {
+        data object MainTab : BottomTabConfig()
+        data object SettingsTab : BottomTabConfig()
+    }
+
+    // Current selected tab
+    private val _selectedTab = MutableValue(BottomTabConfig.MainTab as BottomTabConfig)
+    val selectedTab: Value<BottomTabConfig> = _selectedTab
+
+    fun selectTab(tab: BottomTabConfig) {
+        _selectedTab.value = tab
+        when (tab) {
+            BottomTabConfig.MainTab -> navigation.replaceAll(Configuration.Main)
+            BottomTabConfig.SettingsTab -> navigation.replaceAll(Configuration.Settings)
+        }
     }
 }

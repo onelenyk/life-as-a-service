@@ -1,5 +1,7 @@
 package dev.onelenyk.laas.ui.components
 
+import androidx.compose.animation.core.*
+import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -12,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.onelenyk.laas.data.database.Transcription
@@ -29,7 +32,40 @@ fun TranscriptionItem(
     onTranscribeClick: ((Transcription) -> Unit)? = null,
     isTranscribing: Boolean = false
 ) {
-    Card(modifier = modifier.fillMaxWidth()) {
+    // Animation for recording state
+    val infiniteTransition = rememberInfiniteTransition(label = "recording")
+    val scale by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.05f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = EaseInOutCubic),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scale"
+    )
+    
+    val alpha by infiniteTransition.animateFloat(
+        initialValue = 0.3f,
+        targetValue = 0.8f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = EaseInOutCubic),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "alpha"
+    )
+    
+    val isRecording = transcription.state == "RECORDING" || isTranscribing
+    
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isRecording) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = alpha)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        )
+    ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -39,8 +75,15 @@ fun TranscriptionItem(
                 Box(
                     modifier = Modifier
                         .size(32.dp)
+                        .scale(if (isRecording) scale else 1f)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
+                        .background(
+                            if (isRecording) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -56,6 +99,17 @@ fun TranscriptionItem(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // Recording indicator
+                        if (isRecording) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .scale(scale)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                        
                         val stateColor = when (transcription.state) {
                             "RECORDING" -> MaterialTheme.colorScheme.primary
                             "SUCCESS" -> MaterialTheme.colorScheme.tertiary

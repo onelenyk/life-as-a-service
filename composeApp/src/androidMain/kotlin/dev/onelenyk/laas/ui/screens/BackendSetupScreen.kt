@@ -32,18 +32,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.onelenyk.laas.navigation.BackendSetupComponent
 import dev.onelenyk.laas.navigation.DefaultBackendSetupComponent
 import dev.onelenyk.laas.audio.reco.TransportType
-import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.background
 import androidx.compose.ui.unit.sp
-import dev.onelenyk.laas.audio.websocket.ConnectionState
 
 @Composable
 fun BackendSetupScreen(
@@ -141,9 +137,9 @@ fun BackendSetupScreen(
                                  val parts = result.split(":")
                                  if (parts.size >= 2) {
                                      val host = parts[0]
-                                     val port = parts[1].toIntOrNull() ?: 8000
-                                     component.updateHost(host)
-                                     component.updatePort(port.toString())
+                                     val port = parts[1]
+                                     // Use the new method to handle QR scan and save config
+                                     (component as DefaultBackendSetupComponent).handleQRScanResult(host, port)
                                      // Trigger health check
                                      component.testHttpHealth()
                                  }

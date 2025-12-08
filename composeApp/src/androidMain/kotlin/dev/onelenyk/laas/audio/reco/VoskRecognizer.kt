@@ -13,7 +13,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
-class VoskRecognizer(private val applicationContext: Context) : STTRecognizer, RecognitionListener {
+@Deprecated("Use CloudSTTRecognizer for better accuracy", ReplaceWith("CloudSTTRecognizer"))
+class VoskRecognizer(private val context: Context) : STTRecognizer, RecognitionListener {
 
     private var model: org.vosk.Model? = null
     private var speechService: SpeechService? = null
@@ -52,7 +53,7 @@ class VoskRecognizer(private val applicationContext: Context) : STTRecognizer, R
 
     private fun loadAssetModel() {
         StorageService.unpack(
-            applicationContext,
+            context,
             "uk-model-sm",
             "model",
             { unpackedModel -> 
