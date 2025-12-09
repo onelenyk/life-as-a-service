@@ -10,7 +10,6 @@ import dev.onelenyk.laas.audio.websocket.messages.ConnectionState
 import dev.onelenyk.laas.audio.websocket.messages.ErrorMessage
 import dev.onelenyk.laas.audio.websocket.messages.FinalResultMessage
 import dev.onelenyk.laas.audio.websocket.messages.PartialResultMessage
-import dev.onelenyk.laas.audio.websocket.messages.SessionFinishedMessage
 import dev.onelenyk.laas.audio.websocket.messages.WebSocketMessage
 import dev.onelenyk.laas.audio.websocket.state.HealthStatus
 import dev.onelenyk.laas.audio.websocket.state.PingPongStatus
@@ -86,7 +85,6 @@ class WebSocketStateManager(
                     is PartialResultMessage -> true
                     is FinalResultMessage -> false
                     is ErrorMessage -> false
-                    is SessionFinishedMessage -> false
                     else -> currentState.isTranscribing
                 }
                 

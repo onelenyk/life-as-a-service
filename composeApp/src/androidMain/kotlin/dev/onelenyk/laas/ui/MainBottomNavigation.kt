@@ -64,6 +64,8 @@ fun MainBottomNavigation(component: RootComponent) {
                 is RootComponent.Child.BackendSetup -> {
                     BackendSetupScreen(
                         component = child.component,
+                        onQrScanner = child.component::openQrScanner,
+                        onQrResult = child.component::handleQRScanResult,
                         onBack = child.component::goBack
                     )
                 }

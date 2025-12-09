@@ -152,7 +152,7 @@ fun ConnectionStatusRow(
                         host = host,
                         port = port.toInt(),
                         useHttps = protocol == "wss",
-                        config = SessionConfig(language = "uk", model = "base")
+                        language = "uk"
                     )
                 }
             }

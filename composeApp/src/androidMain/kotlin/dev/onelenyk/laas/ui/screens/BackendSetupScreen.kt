@@ -15,6 +15,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -24,6 +26,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Divider
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -37,6 +46,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.onelenyk.laas.navigation.BackendSetupComponent
 import dev.onelenyk.laas.navigation.DefaultBackendSetupComponent
+import dev.onelenyk.laas.navigation.WebSocketLogEntry
+import dev.onelenyk.laas.navigation.LogDirection
 import dev.onelenyk.laas.audio.reco.TransportType
 import androidx.compose.foundation.background
 import androidx.compose.ui.unit.sp
@@ -44,11 +55,14 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun BackendSetupScreen(
     component: BackendSetupComponent,
+    onQrScanner: () -> Unit,
+    onQrResult: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val config by component.configState
     val testResult by component.testResultState
-    val connectionState by (component as DefaultBackendSetupComponent).connectionState
+    val connectionState by component.connectionState
+    val logs by component.logs
 
     Column(
         modifier = Modifier
@@ -69,35 +83,69 @@ fun BackendSetupScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        // Connection Status
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = if (connectionState.isConnected) 
-                    Color(0xFFE8F5E9) else Color(0xFFF3F4F6)
-            )
-        ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (connectionState.isConnected) "● Connected" else "○ Disconnected",
-                    color = if (connectionState.isConnected) 
-                        Color(0xFF2E7D32) else Color(0xFF757575),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
+        // Connection Status & Controls
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Connection Status", style = MaterialTheme.typography.titleSmall)
+
+                // Status indicator
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (connectionState.isConnected) "● Connected" else "○ Disconnected",
+                            color = if (connectionState.isConnected)
+                                Color(0xFF2E7D32) else Color(0xFF757575),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (connectionState.isTranscribing) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Transcribing...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    Row {
+                        Button(
+                            onClick = { component.connect() },
+                            enabled = !connectionState.isConnected
+                        ) {
+                            Text("Connect")
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { component.disconnect() },
+                            enabled = connectionState.isConnected
+                        ) {
+                            Text("Disconnect")
+                        }
+                    }
+                }
+
+                if (connectionState.lastError != null) {
+                    Text(
+                        text = "Error: ${connectionState.lastError}",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         }
-        
-        // QR Code Connection
+
+        // Quick Connect (QR Code)
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Quick Connect", style = MaterialTheme.typography.titleSmall)
-                
+
                 Text(
-                    text = "Scan QR code from dashboard to connect",
+                    text = "Scan QR code from backend dashboard to auto-configure connection",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -113,15 +161,20 @@ fun BackendSetupScreen(
                 }
 
                 Button(
-                    onClick = { permissionLauncher.launch(android.Manifest.permission.CAMERA) },
+                    onClick = {
+                        component.openQrScanner()
+                        permissionLauncher.launch(android.Manifest.permission.CAMERA)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF9C27B0)
                     )
                 ) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text("Scan QR Code")
                 }
-                
+
                 if (showQrScanner) {
                     androidx.compose.ui.window.Dialog(onDismissRequest = { showQrScanner = false }) {
                         Card(
@@ -133,16 +186,7 @@ fun BackendSetupScreen(
                         ) {
                              dev.onelenyk.laas.ui.components.QRCodeScanner { result ->
                                  showQrScanner = false
-                                 // Parse result "IP:PORT"
-                                 val parts = result.split(":")
-                                 if (parts.size >= 2) {
-                                     val host = parts[0]
-                                     val port = parts[1]
-                                     // Use the new method to handle QR scan and save config
-                                     (component as DefaultBackendSetupComponent).handleQRScanResult(host, port)
-                                     // Trigger health check
-                                     component.testHttpHealth()
-                                 }
+                                 component.handleQRScanResult(result)
                              }
                         }
                     }
@@ -234,6 +278,8 @@ fun BackendSetupScreen(
                         Text("Test WebSocket")
                     }
                 }
+                // TODO: Add Test Integration Button
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -243,9 +289,6 @@ fun BackendSetupScreen(
                         enabled = testResult !is dev.onelenyk.laas.navigation.BackendTestResult.Testing && connectionState.isConnected,
                         modifier = Modifier.weight(1f)
                     ) {
-                        if (testResult is dev.onelenyk.laas.navigation.BackendTestResult.Testing) {
-                            CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp))
-                        }
                         Text("Test STT")
                     }
                     Button(
@@ -256,10 +299,7 @@ fun BackendSetupScreen(
                             containerColor = Color(0xFF1976D2)
                         )
                     ) {
-                        if (testResult is dev.onelenyk.laas.navigation.BackendTestResult.Testing) {
-                            CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp))
-                        }
-                        Text("Send wokbalance.wav")
+                        Text("Send Audio")
                     }
                 }
                 if (testResult !is dev.onelenyk.laas.navigation.BackendTestResult.Idle) {
@@ -269,82 +309,8 @@ fun BackendSetupScreen(
             }
         }
 
-        // Manual Connection Control
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Manual Connection", style = MaterialTheme.typography.titleSmall)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = { (component as DefaultBackendSetupComponent).connect() },
-                        enabled = !connectionState.isConnected,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Connect")
-                    }
-                    Button(
-                        onClick = { (component as DefaultBackendSetupComponent).disconnect() },
-                        enabled = connectionState.isConnected,
-                        modifier = Modifier.weight(1f),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error
-                        )
-                    ) {
-                        Text("Disconnect")
-                    }
-                }
-            }
-        }
 
-        // Logs
-        val logs by (component as DefaultBackendSetupComponent).logs
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Logs", style = MaterialTheme.typography.titleSmall)
-                    androidx.compose.material3.TextButton(
-                        onClick = { (component as DefaultBackendSetupComponent).clearLogs() }
-                    ) {
-                        Text("Clear")
-                    }
-                }
-                
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(200.dp)
-                        .background(Color(0xFFF5F5F5))
-                        .padding(8.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    if (logs.isEmpty()) {
-                        Text(
-                            text = "No logs yet",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray
-                        )
-                    } else {
-                        Column {
-                            logs.forEach { log ->
-                                Text(
-                                    text = log,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
-                                Spacer(Modifier.height(4.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        // TODO: Add WebSocket Logs section
 
         Spacer(Modifier.height(16.dp))
     }

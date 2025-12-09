@@ -16,14 +16,11 @@ import dev.onelenyk.laas.audio.websocket.state.ServiceWebSocketEvent
 import dev.onelenyk.laas.audio.websocket.messages.WebSocketMessageParser
 import dev.onelenyk.laas.audio.websocket.messages.WebSocketMessage
 import dev.onelenyk.laas.audio.websocket.messages.ConnectionState
-import dev.onelenyk.laas.audio.websocket.messages.SessionConfig
 import dev.onelenyk.laas.audio.websocket.messages.SessionStartedMessage
-import dev.onelenyk.laas.audio.websocket.messages.SessionFinishedMessage
 import dev.onelenyk.laas.audio.websocket.messages.ErrorMessage
-import dev.onelenyk.laas.audio.websocket.messages.StartSessionMessage
-import dev.onelenyk.laas.audio.websocket.messages.AudioDataMessage
-import dev.onelenyk.laas.audio.websocket.messages.EndSessionMessage
 import dev.onelenyk.laas.audio.websocket.messages.FinalResultMessage
+import dev.onelenyk.laas.audio.websocket.messages.StartSessionMessage
+import dev.onelenyk.laas.audio.websocket.messages.WebSocketMessageFactory
 import dev.onelenyk.laas.audio.websocket.service.KtorWebSocketService
 
 /**
@@ -72,7 +69,7 @@ class WebSocketAudioManager(
     /**
      * Connect to WebSocket server
      */
-    suspend fun connect(host: String, port: Int, useHttps: Boolean = false, config: SessionConfig): Boolean {
+    suspend fun connect(host: String, port: Int, useHttps: Boolean = false, language: String = "uk"): Boolean {
         val protocol = if (useHttps) "wss" else "ws"
         val url = "$protocol://$host:$port/ws/stt"
 
@@ -86,7 +83,7 @@ class WebSocketAudioManager(
             ))
 
             val connected = withTimeoutOrNull(5000) {
-                establishConnection(url, config)
+                establishConnection(url, language)
             } ?: false
 
             if (connected) {
@@ -107,7 +104,7 @@ class WebSocketAudioManager(
     /**
      * Establish WebSocket connection and handle events
      */
-    private suspend fun establishConnection(url: String, config: SessionConfig): Boolean {
+    private suspend fun establishConnection(url: String, language: String): Boolean {
         return try {
             val events = service.connect(url)
 
@@ -118,7 +115,7 @@ class WebSocketAudioManager(
                             stateManager.emit(WebSocketEvent.ConnectionStateChanged(
                                 ConnectionState(isConnected = true, isConnecting = false, url = url)
                             ))
-                            startSession(config)
+                            startSession(language)
                             connectedDeferred.complete(true)
                         }
 
@@ -130,6 +127,11 @@ class WebSocketAudioManager(
                                 Log.e(tag, "Parse error", e)
                                 stateManager.emit(WebSocketEvent.ErrorOccurred("Parse error"))
                             }
+                        }
+
+                        is ServiceWebSocketEvent.BinaryMessage -> {
+                            // Handle binary messages (audio data from server if needed)
+                            Log.v(tag, "Received binary message: ${event.data.size} bytes")
                         }
 
                         is ServiceWebSocketEvent.Error -> {
@@ -160,7 +162,6 @@ class WebSocketAudioManager(
 
         when (message) {
             is SessionStartedMessage -> stateManager.emit(WebSocketEvent.SessionStarted(message.sessionId))
-            is SessionFinishedMessage -> stateManager.emit(WebSocketEvent.SessionEnded(message.sessionId))
             is ErrorMessage -> stateManager.emit(WebSocketEvent.ErrorOccurred(message.error))
             else -> {
                 // Handle pong messages for ping/pong monitoring
@@ -175,12 +176,13 @@ class WebSocketAudioManager(
     /**
      * Start a transcription session
      */
-    private suspend fun startSession(config: SessionConfig) {
-        val sessionMessage = StartSessionMessage(
-            sessionId = UUID.randomUUID().toString(),
-            config = config
+    private suspend fun startSession(language: String) {
+        val sessionMessage = WebSocketMessageFactory.createStartSession(
+            language = language,
+            sessionId = UUID.randomUUID().toString()
         )
-        sendMessage(sessionMessage)
+        // Send StartSession as direct JSON (not wrapped in "type" field)
+        sendStartSessionMessage(sessionMessage)
     }
 
     /**
@@ -202,21 +204,42 @@ class WebSocketAudioManager(
     }
 
     /**
-     * Send audio data (main API method)
+     * Send StartSession message as direct JSON
+     */
+    private suspend fun sendStartSessionMessage(message: StartSessionMessage): Boolean {
+        return try {
+            if (!stateManager.getCurrentState().isConnected) return false
+
+            // StartSession is sent as direct JSON without "type" wrapper
+            val json = messageParser.serializeMessage(message)
+            service.send(json)
+            // Note: StartSessionMessage is not a WebSocketMessage, so we don't emit MessageSent
+            true
+
+        } catch (e: Exception) {
+            Log.e(tag, "StartSession send failed", e)
+            false
+        }
+    }
+
+    /**
+     * Send audio data (main API method) - sends binary audio chunks
      */
     suspend fun sendAudio(audioData: ByteArray, isFinal: Boolean = false): Boolean {
-        val sessionId = stateManager.getCurrentState().sessionId ?: return false
+        if (!stateManager.getCurrentState().isConnected) return false
 
         return try {
-            val base64Audio = android.util.Base64.encodeToString(audioData, android.util.Base64.NO_WRAP)
-            val audioMessage = AudioDataMessage(
-                sessionId = sessionId,
-                audio = base64Audio,
-                sequence = 0,
-                isFinal = isFinal
-            )
+            // Generate unique audio_id for this chunk
+            val audioId = UUID.randomUUID()
 
-            sendMessage(audioMessage)
+            if (isFinal) {
+                // Send end session signal (all zeros UUID)
+                val endSessionId = UUID(0L, 0L)
+                sendAudioBinary(endSessionId, audioData)
+            } else {
+                // Send regular audio chunk
+                sendAudioBinary(audioId, audioData)
+            }
 
         } catch (e: Exception) {
             Log.e(tag, "Audio send failed", e)
@@ -273,10 +296,10 @@ class WebSocketAudioManager(
     suspend fun disconnect() {
         try {
             val currentState = stateManager.getCurrentState()
-            if (currentState.isConnected && currentState.sessionId != null) {
-                // Send session end message
-                val endMessage = EndSessionMessage(sessionId = currentState.sessionId)
-                sendMessage(endMessage)
+            if (currentState.isConnected) {
+                // Send end session signal (binary message with all-zeros UUID)
+                val endSessionId = UUID(0L, 0L)
+                sendAudioBinary(endSessionId, byteArrayOf())
                 delay(100) // Give time for message to be sent
             }
         } catch (e: Exception) {
@@ -334,33 +357,51 @@ class WebSocketAudioManager(
     }
     
     /**
-     * Legacy method for transcribing file - maintains backward compatibility
+     * Transcribe audio file - automatically connects if needed and sends audio
      */
-    suspend fun transcribeFile(audioBytes: ByteArray): String? {
-        if (!isConnected()) return null
-        val resultDeferred = CompletableDeferred<String?>()
-        
-        val collectionJob = scope.launch {
-            messages.collect { message ->
-                when (message) {
-                    is FinalResultMessage -> resultDeferred.complete(message.text)
-                    is ErrorMessage -> resultDeferred.complete(null)
-                    else -> {}
+    suspend fun transcribeFile(audioBytes: ByteArray, host: String = "localhost", port: Int = 8000): String? {
+        try {
+            // Connect if not already connected
+            if (!isConnected()) {
+                Log.d(tag, "Not connected, establishing connection to $host:$port")
+                val connected = connect(host, port, useHttps = false, language = "uk")
+                if (!connected) {
+                    Log.e(tag, "Failed to connect to WebSocket server")
+                    return null
+                }
+
+                // Wait a bit for connection to be fully established
+                delay(500)
+            }
+
+            val resultDeferred = CompletableDeferred<String?>()
+            val collectionJob = scope.launch {
+                messages.collect { message ->
+                    when (message) {
+                        is FinalResultMessage -> resultDeferred.complete(message.text)
+                        is ErrorMessage -> resultDeferred.complete(null)
+                        else -> {}
+                    }
                 }
             }
-        }
-        
-        try {
-            sendAudio(audioBytes, isFinal = true)
-            val result = withTimeoutOrNull(30000) {
-                resultDeferred.await()
+
+            try {
+                Log.d(tag, "Sending audio for transcription: ${audioBytes.size} bytes")
+                sendAudio(audioBytes, isFinal = true)
+                val result = withTimeoutOrNull(30000) {
+                    resultDeferred.await()
+                }
+                Log.d(tag, "Transcription result: ${result?.take(50) ?: "null"}")
+                return result
+            } catch (e: Exception) {
+                Log.e(tag, "Error during transcription", e)
+                return null
+            } finally {
+                collectionJob.cancel()
             }
-            return result
         } catch (e: Exception) {
-            Log.e(tag, "Error during transcription", e)
+            Log.e(tag, "Failed to transcribe file", e)
             return null
-        } finally {
-            collectionJob.cancel()
         }
     }
     
@@ -399,7 +440,7 @@ class WebSocketAudioManager(
                 val useHttps = uri.scheme == "wss"
                 
                 if (host != null && port != -1) {
-                    connect(host, port, useHttps, SessionConfig())
+                    connect(host, port, useHttps, "uk")
                 }
             }
         }

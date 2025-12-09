@@ -7,6 +7,7 @@ import com.arkivanov.decompose.value.update
 import dev.onelenyk.laas.audio.orchestrator.VoiceInteractionState
 import dev.onelenyk.laas.data.database.Transcription
 import dev.onelenyk.laas.data.repository.TranscriptionRepository
+import dev.onelenyk.laas.navigation.BackendConfig
 import dev.onelenyk.laas.permissions.PermissionData
 import dev.onelenyk.laas.permissions.PermissionStatus
 import dev.onelenyk.laas.ui.coroutineScope
@@ -17,10 +18,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
+import dev.onelenyk.laas.data.config.AppConfig
+import dev.onelenyk.laas.data.config.getBackendConfig
 import android.util.Log
 import java.io.File
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import kotlinx.coroutines.flow.first
 
 interface MainComponent {
     val model: Value<Model>
@@ -56,6 +60,7 @@ class DefaultMainComponent(
 ) : MainComponent, ComponentContext by componentContext, KoinComponent {
     private val tag = "MainComponent"
     private val webSocketManager: WebSocketAudioManager by inject()
+    private val appConfig: AppConfig by inject()
 
     private val scope = coroutineScope
     private var recordingStartTime: Long = 0L
@@ -221,8 +226,15 @@ class DefaultMainComponent(
                 val audioOnly = if (audioBytes.size > 44) audioBytes.copyOfRange(44, audioBytes.size) else audioBytes
                 Log.d(tag, "Transcribing $id: ${audioOnly.size} bytes")
 
-                // Use existing WebSocket connection
-                val result = webSocketManager.transcribeFile(audioOnly)
+                // Get backend configuration
+                val backendConfig = appConfig.getBackendConfig().first()
+
+                // Transcribe with automatic WebSocket connection
+                val result = webSocketManager.transcribeFile(
+                    audioBytes = audioOnly,
+                    host = backendConfig.host,
+                    port = backendConfig.port
+                )
 
                 // Update transcription with result
                 if (result != null) {

@@ -17,3 +17,23 @@ captures
 !*.xcworkspace/contents.xcworkspacedata
 **/xcshareddata/WorkspaceSettings.xcsettings
 /.env
+
+# Backend Python cache
+backend/__pycache__/
+backend/**/*.pyc
+backend/**/*.pyo
+backend/venv/
+backend/.venv/
+backend/env/
+backend/.env
+backend/*.egg-info/
+backend/dist/
+backend/build/
+backend/.pytest_cache/
+backend/.coverage
+backend/htmlcov/
+backend/.tox/
+backend/.eggs/
+backend/*.log
+backend/logs/*.log
+/backend/venv/

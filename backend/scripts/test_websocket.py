@@ -30,8 +30,7 @@ async def test_stt_websocket():
             # 1. Send metadata
             metadata = {
                 "language": "uk",  # try Ukrainian; fallback to auto if not detected
-                "segment_id": "test-chunk-001",
-                "start_ms": 0,
+                "session_id": "test-session-001",
             }
             await ws.send(json.dumps(metadata))
             print("Sent metadata:", metadata)

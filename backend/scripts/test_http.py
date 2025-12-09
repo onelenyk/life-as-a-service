@@ -47,8 +47,7 @@ def test_http_stt():
         files = {"audio": (LOCAL_WAV, f, "audio/wav")}
         data = {
             # omit language for auto-detect
-            "segment_id": "test-chunk-001",
-            "start_ms": 0,
+            "session_id": "test-session-001",
         }
         print("Sending request...")
         try:

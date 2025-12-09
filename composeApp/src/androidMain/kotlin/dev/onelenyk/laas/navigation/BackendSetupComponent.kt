@@ -3,6 +3,7 @@ package dev.onelenyk.laas.navigation
 import androidx.compose.runtime.*
 import dev.onelenyk.laas.ui.screens.*
 import dev.onelenyk.laas.audio.reco.*
+import dev.onelenyk.laas.audio.websocket.messages.ConnectionState
 import io.ktor.client.HttpClient
 import android.content.Context
 
@@ -24,21 +25,41 @@ sealed class BackendTestResult {
     data class Error(val message: String) : BackendTestResult()
 }
 
+data class WebSocketLogEntry(
+    val timestamp: Long = System.currentTimeMillis(),
+    val direction: LogDirection,
+    val message: String,
+    val details: String? = null
+)
+
+enum class LogDirection {
+    SENT, RECEIVED, INFO, ERROR
+}
+
 @Stable
 interface BackendSetupComponent {
     val configState: androidx.compose.runtime.State<BackendConfig>
     val testResultState: androidx.compose.runtime.State<BackendTestResult>
-    
+    val connectionState: androidx.compose.runtime.State<ConnectionState>
+    val logs: androidx.compose.runtime.State<List<WebSocketLogEntry>>
+
     fun updateHost(host: String)
     fun updatePort(port: String)
     fun updateUseHttps(useHttps: Boolean)
     fun updateTransport(transport: TransportType)
-    
+
+    fun connect()
+    fun disconnect()
     fun testHttpHealth()
     fun testWebSocketConnection()
     fun testWebSocketSTT()
     fun testAudioFile()
-    
+    fun testIntegration()
+
+    fun openQrScanner()
+    fun handleQRScanResult(qrData: String)
+    fun clearLogs()
+
     fun goBack()
 }
 

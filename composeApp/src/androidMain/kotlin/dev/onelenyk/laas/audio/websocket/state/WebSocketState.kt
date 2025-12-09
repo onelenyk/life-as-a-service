@@ -45,6 +45,7 @@ enum class HealthStatus {
 sealed class ServiceWebSocketEvent {
     data object Connected : ServiceWebSocketEvent()
     data class Message(val text: String) : ServiceWebSocketEvent()
+    data class BinaryMessage(val data: ByteArray) : ServiceWebSocketEvent()
     data class Error(val error: Throwable) : ServiceWebSocketEvent()
     data class Closed(val reason: String) : ServiceWebSocketEvent()
 }

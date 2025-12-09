@@ -37,6 +37,10 @@ class KtorWebSocketService(
                                 val text = frame.readText()
                                 trySend(ServiceWebSocketEvent.Message(text))
                             }
+                            is Frame.Binary -> {
+                                val data = frame.data
+                                trySend(ServiceWebSocketEvent.BinaryMessage(data))
+                            }
                             is Frame.Close -> {
                                 val reason = frame.readReason()?.message ?: "Unknown"
                                 trySend(ServiceWebSocketEvent.Closed(reason))

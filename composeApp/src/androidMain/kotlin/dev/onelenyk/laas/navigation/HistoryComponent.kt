@@ -5,12 +5,16 @@ import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.value.Value
 import com.arkivanov.decompose.value.MutableValue
 import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
+import dev.onelenyk.laas.data.config.AppConfig
+import dev.onelenyk.laas.data.config.getBackendConfig
 import dev.onelenyk.laas.data.database.Transcription
 import dev.onelenyk.laas.data.repository.TranscriptionRepository
+import dev.onelenyk.laas.navigation.BackendConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
@@ -27,6 +31,7 @@ class DefaultHistoryComponent(
     componentContext: ComponentContext
 ) : HistoryComponent, ComponentContext by componentContext, KoinComponent {
     private val tag = "HistoryComponent"
+    private val appConfig: AppConfig by inject()
 
     private val repository: TranscriptionRepository by inject()
     private val webSocketManager: WebSocketAudioManager by inject()
@@ -75,8 +80,15 @@ class DefaultHistoryComponent(
                 val audioOnly = if (audioBytes.size > 44) audioBytes.copyOfRange(44, audioBytes.size) else audioBytes
                 Log.d(tag, "Transcribing $id: ${audioOnly.size} bytes")
 
-                // Use existing WebSocket connection
-                val result = webSocketManager.transcribeFile(audioOnly)
+                // Get backend configuration
+                val backendConfig = appConfig.getBackendConfig().first()
+
+                // Transcribe with automatic WebSocket connection
+                val result = webSocketManager.transcribeFile(
+                    audioBytes = audioOnly,
+                    host = backendConfig.host,
+                    port = backendConfig.port
+                )
 
                 // Update transcription with result
                 if (result != null) {

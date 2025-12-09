@@ -16,37 +16,27 @@ sealed interface WebSocketMessage {
     @SerialName("type")
     val type: String
     @SerialName("session_id")
-    val sessionId: String
+    val sessionId: String?
 }
 
 // ============================================================================
 // CLIENT → SERVER MESSAGES
 // ============================================================================
 
+// StartSession is sent as direct JSON, not wrapped in "type" field
 @Serializable
 data class StartSessionMessage(
-    override val type: String = "start_session",
+    val language: String,
     @SerialName("session_id")
-    override val sessionId: String,
-    val config: SessionConfig
-) : WebSocketMessage
+    val sessionId: String? = null
+) {
+    // StartSession is not a WebSocketMessage - it's sent as direct JSON
+    // without any "type" field
+}
 
-@Serializable
-data class AudioDataMessage(
-    override val type: String = "audio_data", 
-    @SerialName("session_id")
-    override val sessionId: String,
-    val audio: String, // Base64 encoded audio
-    val sequence: Int,
-    val isFinal: Boolean = false
-) : WebSocketMessage
+// EndSession is sent as binary message (all-zeros UUID), not JSON
 
-@Serializable
-data class EndSessionMessage(
-    override val type: String = "end_session",
-    @SerialName("session_id")
-    override val sessionId: String
-) : WebSocketMessage
+// AudioData is now sent as binary frames, not JSON messages
 
 // ============================================================================
 // SERVER → CLIENT MESSAGES
@@ -88,15 +78,12 @@ data class ErrorMessage(
     override val type: String = "error",
     @SerialName("session_id")
     override val sessionId: String,
+    @SerialName("audio_id")
+    val audioId: String? = null,
     val error: String
 ) : WebSocketMessage
 
-@Serializable
-data class SessionFinishedMessage(
-    override val type: String = "session_finished",
-    @SerialName("session_id")
-    override val sessionId: String
-) : WebSocketMessage
+// SessionFinished is not sent by our backend - connection closes instead
 
 // ============================================================================
 // SUPPORTING MODELS
@@ -154,15 +141,11 @@ class WebSocketMessageParser {
                 ?: throw IllegalArgumentException("Missing type")
             
             when (type) {
-                "start_session" -> json.decodeFromString<StartSessionMessage>(text)
-                "audio_data" -> json.decodeFromString<AudioDataMessage>(text)
-                "end_session" -> json.decodeFromString<EndSessionMessage>(text)
                 "session_started" -> json.decodeFromString<SessionStartedMessage>(text)
                 "partial_result" -> json.decodeFromString<PartialResultMessage>(text)
                 "final_result" -> json.decodeFromString<FinalResultMessage>(text)
                 "error" -> json.decodeFromString<ErrorMessage>(text)
-                "session_finished" -> json.decodeFromString<SessionFinishedMessage>(text)
-                else -> throw IllegalArgumentException("Unknown type: $type")
+                else -> throw IllegalArgumentException("Unknown message type: $type")
             }
         } catch (e: Exception) {
             Log.e("WebSocketParser", "Failed to parse message: $text", e)
@@ -170,17 +153,18 @@ class WebSocketMessageParser {
         }
     }
     
-    fun serializeMessage(message: WebSocketMessage): String {
+    fun serializeMessage(message: Any): String {
         return try {
             when (message) {
-                is StartSessionMessage -> json.encodeToString(message)
-                is AudioDataMessage -> json.encodeToString(message)
-                is EndSessionMessage -> json.encodeToString(message)
+                is StartSessionMessage -> {
+                    // StartSession is sent as direct JSON without "type" wrapper
+                    json.encodeToString(message)
+                }
                 is SessionStartedMessage -> json.encodeToString(message)
                 is PartialResultMessage -> json.encodeToString(message)
                 is FinalResultMessage -> json.encodeToString(message)
                 is ErrorMessage -> json.encodeToString(message)
-                is SessionFinishedMessage -> json.encodeToString(message)
+                else -> throw IllegalArgumentException("Unknown message type: ${message::class.simpleName}")
             }
         } catch (e: Exception) {
             Log.e("WebSocketParser", "Failed to serialize message: $message", e)
@@ -204,9 +188,7 @@ interface WebSocketMessageHandler {
 
 fun WebSocketMessage.isClientMessage(): Boolean {
     return when (this) {
-        is StartSessionMessage,
-        is AudioDataMessage,
-        is EndSessionMessage -> true
+        is StartSessionMessage -> true
         else -> false
     }
 }
@@ -216,8 +198,7 @@ fun WebSocketMessage.isServerMessage(): Boolean {
         is SessionStartedMessage,
         is PartialResultMessage,
         is FinalResultMessage,
-        is ErrorMessage,
-        is SessionFinishedMessage -> true
+        is ErrorMessage -> true
         else -> false
     }
 }
@@ -227,12 +208,6 @@ fun WebSocketMessage.isServerMessage(): Boolean {
 // ============================================================================
 
 object WebSocketMessageFactory {
-    fun createStartSession(sessionId: String, config: SessionConfig) = 
-        StartSessionMessage(sessionId = sessionId, config = config)
-    
-    fun createAudioData(sessionId: String, audio: String, sequence: Int, isFinal: Boolean = false) = 
-        AudioDataMessage(sessionId = sessionId, audio = audio, sequence = sequence, isFinal = isFinal)
-    
-    fun createEndSession(sessionId: String) = 
-        EndSessionMessage(sessionId = sessionId)
+    fun createStartSession(language: String, sessionId: String? = null) =
+        StartSessionMessage(language = language, sessionId = sessionId)
 }

@@ -7,7 +7,6 @@ import dev.onelenyk.laas.audio.websocket.messages.ConnectionState
 import dev.onelenyk.laas.audio.websocket.messages.ErrorMessage
 import dev.onelenyk.laas.audio.websocket.messages.FinalResultMessage
 import dev.onelenyk.laas.audio.websocket.messages.PartialResultMessage
-import dev.onelenyk.laas.audio.websocket.messages.SessionFinishedMessage
 import dev.onelenyk.laas.audio.websocket.messages.SessionStartedMessage
 import dev.onelenyk.laas.audio.websocket.messages.WebSocketMessage
 import dev.onelenyk.laas.audio.websocket.messages.WebSocketMessageHandler
@@ -201,9 +200,6 @@ class CloudSTTRecognizer : STTRecognizer, WebSocketMessageHandler, KoinComponent
                 withContext(Dispatchers.Main) {
                     errorListener?.invoke(message.error)
                 }
-            }
-            is SessionFinishedMessage -> {
-                Log.d(tag, "Session finished: ${message.sessionId}")
             }
             else -> {
                 Log.d(tag, "Unhandled message type: ${message.type}")

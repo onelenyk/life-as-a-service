@@ -15,8 +15,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, HTMLResponse
 from faster_whisper import WhisperModel
 
-from .websocket_session import SessionManager, session_manager
-from .message_handlers import MessageRouter
 from .discovery import get_ip_address
 from .logger import logger, RequestLogger, setup_logger
 
@@ -50,8 +48,6 @@ status_details: Dict[str, Any] = {}
 # Whisper model (loaded on startup)
 model: Optional[WhisperModel] = None
 
-# Message router
-message_router: Optional[MessageRouter] = None
 
 # Configure root logger
 root_logger = setup_logger("laas", logging.INFO)
@@ -95,16 +91,16 @@ app.add_middleware(
 @app.on_event("startup")
 async def load_model():
     """Load Whisper model on startup"""
-    global model, message_router, current_status, status_details
-    
+    global model, current_status, status_details
+
     current_status = ServiceStatus.LOADING_MODEL
     logger.info(f"Status changed to: {current_status}")
-    
+
     try:
         logger.info(f"Loading Whisper model: {Config.WHISPER_MODEL}")
         logger.info(f"Device: {Config.WHISPER_DEVICE}")
         logger.info(f"Compute type: {Config.WHISPER_COMPUTE_TYPE}")
-        
+
         start_time = datetime.now()
         model = WhisperModel(
             Config.WHISPER_MODEL,
@@ -113,14 +109,6 @@ async def load_model():
         )
         load_time = (datetime.now() - start_time).total_seconds()
         logger.info(f"Model loaded in {load_time:.2f} seconds")
-        
-        # Initialize message router
-        message_router = MessageRouter(model)
-        logger.debug("Message router initialized")
-        
-        # Start session manager cleanup task
-        await session_manager.start_cleanup_task()
-        logger.debug("Session manager cleanup task started")
         
 
         
@@ -131,15 +119,15 @@ async def load_model():
             "compute_type": Config.WHISPER_COMPUTE_TYPE
         }
         
-        print("[STARTUP] Whisper model loaded successfully")
-        print("[STARTUP] Session manager started")
-        print(f"[STARTUP] Status changed to: {current_status}")
+        logger.info("Whisper model loaded successfully")
+        logger.info("Application startup completed")
+        logger.info(f"Service status: {current_status}")
         
     except Exception as e:
         current_status = ServiceStatus.ERROR
         status_details = {"error": str(e)}
-        print(f"[STARTUP] Failed to load model: {e}")
-        print(f"[STARTUP] Status changed to: {current_status}")
+        logger.error(f"Failed to load Whisper model: {e}")
+        logger.error(f"Service status: {current_status}")
         raise
 
 
@@ -278,18 +266,56 @@ async def dashboard():
 @app.on_event("shutdown")
 async def shutdown():
     """Cleanup on shutdown"""
-    global advertiser
-    if advertiser:
-        advertiser.stop()
-        print("[SHUTDOWN] mDNS advertiser stopped")
-        
-    await session_manager.shutdown_all()
-    print("[SHUTDOWN] Session manager shutdown complete")
+    logger.info("Application shutdown complete")
 
 
 # ============================================================================
 # WEBSOCKET HANDLERS
 # ============================================================================
+
+async def process_transcription_request(websocket: WebSocket, metadata: Dict[str, Any], session_id: str):
+    """Process the streaming transcription request"""
+    language = metadata.get("language", "uk")
+
+    # Buffer for accumulating audio
+    audio_buffer = io.BytesIO()
+    last_transcribed_size = 0
+    total_received = 0
+    current_audio_id = None
+
+    try:
+        async for (audio_id, chunk) in receive_audio_chunks(websocket):
+            if not chunk:
+                continue
+
+            # Update current audio_id if provided
+            if audio_id:
+                current_audio_id = audio_id
+
+            audio_buffer.write(chunk)
+            total_received += len(chunk)
+
+            # Check if we should transcribe partial
+            current_size = audio_buffer.tell()
+            if current_size - last_transcribed_size > Config.TRANSCRIPTION_INTERVAL_BYTES:
+                # Transcribe accumulated audio
+                await transcribe_partial(websocket, audio_buffer.getvalue(), language, session_id, current_audio_id)
+                last_transcribed_size = current_size
+
+        # Final transcription at the end
+        final_audio = audio_buffer.getvalue()
+        if len(final_audio) > 0:
+            await transcribe_final(websocket, final_audio, language, session_id, current_audio_id)
+
+    except Exception as e:
+        logger.error(f"[WS {session_id}] Streaming error: {e}")
+        await websocket.send_json({
+            "type": "error",
+            "session_id": session_id,
+            "audio_id": current_audio_id,
+            "error": str(e)
+        })
+
 
 @app.websocket("/ws/stt")
 async def websocket_stt(websocket: WebSocket):
@@ -366,7 +392,7 @@ async def receive_metadata(websocket: WebSocket, session_id: str) -> Optional[Di
                 return None
                 
             # Add default values for optional fields
-            metadata.setdefault("segment_id", session_id)
+            metadata.setdefault("session_id", session_id)
             
             logger.info(f"[WS {session_id}] Starting streaming for language: {metadata['language']}")
             
@@ -390,10 +416,6 @@ async def receive_metadata(websocket: WebSocket, session_id: str) -> Optional[Di
     except Exception as e:
         logger.error(f"[WS {session_id}] Error receiving metadata: {str(e)}", exc_info=True)
         return None
-        
-    except json.JSONDecodeError as e:
-        print(f"[WS] Failed to parse metadata: {e}")
-        return {"language": None, "segment_id": "", "start_ms": 0}
 
 
 async def receive_audio_chunks(websocket: WebSocket) -> AsyncGenerator[Tuple[Optional[str], bytes], None]:
@@ -401,20 +423,20 @@ async def receive_audio_chunks(websocket: WebSocket) -> AsyncGenerator[Tuple[Opt
     Yields tuples of (audio_id, audio_data).
     audio_id is extracted from binary frame header or None for text frames.
     """
-    print("[WS] Ready to receive audio chunks...")
+    logger.debug("Ready to receive audio chunks...")
     chunks_count = 0
     current_audio_id = None
-    
+
     try:
         while True:
             try:
                 message = await websocket.receive()
-                
+
                 # Check for disconnect
                 if "type" in message and message["type"] == "websocket.disconnect":
-                    print("[WS] Got disconnect signal")
+                    logger.debug("Got disconnect signal")
                     break
-                
+
                 # Only handle binary frames with UUID header
                 # Format: [16 bytes UUID] + [audio data]
                 # Special case: UUID = all zeros means end session
@@ -424,85 +446,31 @@ async def receive_audio_chunks(websocket: WebSocket) -> AsyncGenerator[Tuple[Opt
                         import struct
                         most_sig = struct.unpack('>q', data[:8])[0]
                         least_sig = struct.unpack('>q', data[8:16])[0]
-                        
+
                         # Check for end session signal (all zeros UUID)
                         if most_sig == 0 and least_sig == 0:
-                            print("[WS] Received end session signal")
+                            logger.debug("Received end session signal")
                             break
-                        
+
                         # Format as standard UUID string
                         audio_id_hex = f"{(most_sig & 0xFFFFFFFFFFFFFFFF):016x}{(least_sig & 0xFFFFFFFFFFFFFFFF):016x}"
                         current_audio_id = f"{audio_id_hex[:8]}-{audio_id_hex[8:12]}-{audio_id_hex[12:16]}-{audio_id_hex[16:20]}-{audio_id_hex[20:]}"
-                        
+
                         audio_data = data[16:]
                         chunks_count += 1
                         if chunks_count <= 3 or chunks_count % 100 == 0:
-                            print(f"[WS] Binary chunk #{chunks_count}, audioId={current_audio_id}, size={len(audio_data)}")
-                        
+                            logger.debug(f"Binary chunk #{chunks_count}, audioId={current_audio_id}, size={len(audio_data)}")
+
                         yield (current_audio_id, audio_data)
-                        
+
             except WebSocketDisconnect:
-                print("[WS] WebSocket disconnected exception")
+                logger.debug("WebSocket disconnected")
                 break
-                
+
     except Exception as e:
-        print(f"[WS] Error receiving chunks: {e}")
+        logger.error(f"Error receiving chunks: {e}")
 
 
-async def process_transcription_request(websocket: WebSocket):
-    """Process the streaming transcription request"""
-    
-    # Receive metadata
-    metadata = await receive_metadata(websocket)
-    language = metadata.get("language", "uk") # Default to Ukrainian
-    session_id = metadata.get("segment_id", "unknown")
-    
-    print(f"[WS] Starting streaming for language: {language}")
-    
-    # Send session started
-    await websocket.send_json({
-        "type": "session_started",
-        "session_id": session_id
-    })
-    
-    # Buffer for accumulating audio
-    audio_buffer = io.BytesIO()
-    last_transcribed_size = 0
-    total_received = 0
-    current_audio_id = None  # Track audioId from binary frames
-    
-    try:
-        async for (audio_id, chunk) in receive_audio_chunks(websocket):
-            if not chunk:
-                continue
-            
-            # Update current audio_id if provided
-            if audio_id:
-                current_audio_id = audio_id
-                
-            audio_buffer.write(chunk)
-            total_received += len(chunk)
-            
-            # Check if we should transcribe partial
-            current_size = audio_buffer.tell()
-            if current_size - last_transcribed_size > Config.TRANSCRIPTION_INTERVAL_BYTES:
-                # Transcribe accumulated audio
-                await transcribe_partial(websocket, audio_buffer.getvalue(), language, session_id, current_audio_id)
-                last_transcribed_size = current_size
-    
-        # Final transcription at the end
-        final_audio = audio_buffer.getvalue()
-        if len(final_audio) > 0:
-            await transcribe_final(websocket, final_audio, language, session_id, current_audio_id)
-            
-    except Exception as e:
-        print(f"[WS] Streaming error: {e}")
-        await websocket.send_json({
-            "type": "error",
-            "session_id": session_id,
-            "audio_id": current_audio_id,
-            "error": str(e)
-        })
 
 async def transcribe_partial(websocket: WebSocket, audio_data: bytes, language: str, session_id: str, audio_id: Optional[str] = None):
     """Perform partial transcription"""
@@ -584,17 +552,17 @@ async def transcribe_final(websocket: WebSocket, audio_data: bytes, language: st
         
         text_parts = [segment.text for segment in segments]
         full_text = " ".join(part.strip() for part in text_parts).strip()
-        
-        print(f"[WS] Final: {full_text}")
+
+        logger.info(f"Final transcription: {full_text}")
         await websocket.send_json({
             "type": "final_result",
             "session_id": session_id,
             "audio_id": audio_id,
             "text": full_text
         })
-        
+
     except Exception as e:
-         print(f"[WS] Final transcription error: {e}")
+        logger.error(f"Final transcription error: {e}")
 
 
 # ============================================================================
