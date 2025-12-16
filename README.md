@@ -1,13 +1,56 @@
-This is a Kotlin Multiplatform project targeting Android.
+# Life-as-a-Service (LAAS)
 
-* [/composeApp](./composeApp/src) is for code that will be shared across your Compose Multiplatform applications.
-  It contains several subfolders:
-  - [commonMain](./composeApp/src/commonMain/kotlin) is for code that’s common for all targets.
-  - Other folders are for Kotlin code that will be compiled for only the platform indicated in the folder name.
-    For example, if you want to use Apple’s CoreCrypto for the iOS part of your Kotlin app,
-    the [iosMain](./composeApp/src/iosMain/kotlin) folder would be the right place for such calls.
-    Similarly, if you want to edit the Desktop (JVM) specific part, the [jvmMain](./composeApp/src/jvmMain/kotlin)
-    folder is the appropriate location.
+LAAS is a Kotlin Multiplatform (Android-first) app with a companion Python backend for speech-to-text (STT).
 
+## Overview
 
-Learn more about [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html)…
+- Android client built with Compose / Kotlin Multiplatform.
+- Backend service provides STT over HTTP (and related session/health endpoints).
+
+## Repository layout
+
+```
+.
+├── composeApp/   # Android app (Compose)
+└── backend/      # FastAPI STT backend (Python)
+```
+
+## Tech stack
+
+### Android
+
+- Kotlin Multiplatform
+- Jetpack Compose / Material 3
+- Koin (DI)
+- Ktor (networking)
+
+### Backend
+
+- Python
+- FastAPI
+- `faster-whisper` (Whisper inference)
+- Docker / docker-compose (for containerized runs)
+
+## Speech-to-text approach (what we tried)
+
+We iterated across several STT approaches on Android:
+
+- Built-in Android speech recognizer
+- Vosk on-device
+- Whisper on Android
+
+The current direction is to offload transcription to the backend using **Python Whisper** (`faster-whisper`) for consistency and model flexibility.
+
+## Getting started
+
+### Android app
+
+Open the project in Android Studio and run the `composeApp` configuration.
+
+### Backend
+
+See `backend/README.md` for the authoritative setup/run instructions.
+
+## Documentation
+
+- `backend/CURRENT_STATE.md` contains the authoritative backend contract.
