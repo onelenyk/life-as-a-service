@@ -1,18 +1,15 @@
-version: '3.8'
-
 services:
-  backend:
-    build: 
-      context: ./backend
-      dockerfile: Dockerfile.simple
+  main-stt:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
     ports:
       - "8000:8000"
     environment:
-      - WHISPER_MODEL=base
+      - WHISPER_MODEL=medium
       - WHISPER_DEVICE=cpu
       - WHISPER_COMPUTE_TYPE=int8
-    volumes:
-      - ./backend:/app
+      - ADVERTISE_IP=${ADVERTISE_IP}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -20,11 +17,3 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
-
-  # Optional: Add frontend service when ready
-  # frontend:
-  #   build: ./frontend
-  #   ports:
-  #     - "3000:3000"
-  #   depends_on:
-  #     - backend

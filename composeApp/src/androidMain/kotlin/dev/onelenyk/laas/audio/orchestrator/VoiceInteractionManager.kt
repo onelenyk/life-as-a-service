@@ -18,10 +18,25 @@ import java.util.UUID
 import kotlin.math.log10
 import kotlin.math.sqrt
 
-enum class VoiceInteractionState {
+sealed class InternalVoiceInteractionStateEnum {
+    object Idle : InternalVoiceInteractionStateEnum()
+    data class Listening(val audioId: UUID? = null) : InternalVoiceInteractionStateEnum()
+    data class Recognizing(val audioId: UUID) : InternalVoiceInteractionStateEnum()
+}
+
+sealed class VoiceInteractionEvent {
+    object Start : VoiceInteractionEvent()
+    object Stop : VoiceInteractionEvent()
+    object SpeechDetected : VoiceInteractionEvent()
+    object SilenceDetected : VoiceInteractionEvent()
+    data class RecognitionResult(val text: String) : VoiceInteractionEvent()
+    data class RecognitionError(val error: String) : VoiceInteractionEvent()
+}
+
+enum class VoiceInteractionStateEnum {
     IDLE,
-    LISTENING,   // VAD is active, buffering audio
-    RECOGNIZING, // Speech detected, sending to STT
+    LISTENING,
+    RECOGNIZING,
 }
 
 class VoiceInteractionManager(
@@ -39,8 +54,18 @@ class VoiceInteractionManager(
     private var currentTranscriptionId: Long? = null
     private var currentAudioId: UUID? = null
 
-    private val _state = MutableValue(VoiceInteractionState.IDLE)
-    val state: Value<VoiceInteractionState> = _state
+    private var currentState: InternalVoiceInteractionStateEnum = InternalVoiceInteractionStateEnum.Idle
+        set(value) {
+            field = value
+            _state.value = when (value) {
+                is InternalVoiceInteractionStateEnum.Idle -> VoiceInteractionStateEnum.IDLE
+                is InternalVoiceInteractionStateEnum.Listening -> VoiceInteractionStateEnum.LISTENING
+                is InternalVoiceInteractionStateEnum.Recognizing -> VoiceInteractionStateEnum.RECOGNIZING
+            }
+        }
+
+    private val _state = MutableValue(VoiceInteractionStateEnum.IDLE)
+    val state: Value<VoiceInteractionStateEnum> = _state
 
     private val _transcription = MutableValue("")
     val transcription: Value<String> = _transcription
@@ -54,23 +79,10 @@ class VoiceInteractionManager(
     private val _modelLoadingMessage = MutableValue("")
     val modelLoadingMessage: Value<String> = _modelLoadingMessage
 
-    // Rolling buffer: Deque of ShortArray
-    // We want ~1.5 seconds. 16000 samples/sec.
-    // Each chunk is bufferSize/2 (e.g. 1280).
-    // 1.5s * 16000 = 24000 samples.
+    // Rolling buffer: Deque of ShortArray (for stream-based, but keep for compatibility)
     private val rollingBuffer = ArrayDeque<ShortArray>()
     private var rollingBufferSamples = 0
     private val MAX_BUFFER_SAMPLES = 24000
-
-    // Debouncing to prevent rapid state transitions
-    private var lastTransitionTime = 0L
-    private val MIN_TRANSITION_INTERVAL_MS = 300L
-
-    @Volatile
-    private var isTransitioning = false
-
-    @Volatile
-    private var isRecognitionActive = false
 
     init {
         Log.d(tag, "init { } - setting model loading progress listener")
@@ -79,72 +91,14 @@ class VoiceInteractionManager(
             _modelLoadingMessage.value = message
             Log.d(tag, "Model loading progress updated: fraction=$fraction, message=$message")
         }
-    }
 
-    fun start() {
-        Log.d(tag, "start() called with state=${_state.value}")
-        if (_state.value != VoiceInteractionState.IDLE) {
-            Log.w(tag, "start() ignored because state is not IDLE")
-            return
-        }
-        _state.value = VoiceInteractionState.LISTENING
-        Log.d(tag, "State changed to LISTENING, starting AudioRecorder and VAD")
-
-        // Always start recorder initially for VAD
-        audioRecorder.startRecording()
-
-        // Setup VAD
-        vadController.onSpeechDetected = {
-            Log.d(tag, "VAD onSpeechDetected, current state=${_state.value}")
-            if (_state.value == VoiceInteractionState.LISTENING) {
-                transitionToRecognizing()
-            }
-        }
-        vadController.onSilenceDetected = {
-            Log.d(tag, "VAD onSilenceDetected, current state=${_state.value}")
-            if (_state.value == VoiceInteractionState.RECOGNIZING) {
-                // For stream-based, VAD silence triggers stop.
-                // For exclusive-mic, the recognizer itself usually handles end-of-speech,
-                // but we can use VAD as a backup if it's still running (which it isn't for exclusive).
-                if (sttRecognizer.isStreamBased) {
-                    transitionToListening()
-                }
-            }
-        }
-        vadController.start()
-
-        // Setup STT Listeners
         sttRecognizer.setResultListener { text ->
-            // Update history with final result
-            scope.launch(Dispatchers.IO) {
-                Log.d(
-                    tag,
-                    "ResultListener: Updating history. currentTranscriptionId=$currentTranscriptionId, text=$text"
-                )
-                currentTranscriptionId?.let { id ->
-                    transcriptionRepository.updateTranscription(id, text = text, state = "SUCCESS")
-                    Log.d(tag, "ResultListener: Updated transcription $id to SUCCESS")
-                } ?: run {
-                    // Fallback if no ID (shouldn't happen with new flow)
-                    val newId = transcriptionRepository.insertTranscription(text, state = "SUCCESS")
-                    Log.d(
-                        tag,
-                        "ResultListener: Inserted new transcription $newId as SUCCESS (fallback)"
-                    )
-                }
-                currentTranscriptionId = null
-            }
-
-            // For exclusive mic, we might want to go back to listening after a result
-            if (!sttRecognizer.isStreamBased) {
-                transitionToListening()
-            }
+            handleEvent(VoiceInteractionEvent.RecognitionResult(text))
         }
+
         sttRecognizer.setPartialResultListener { text ->
             Log.d(tag, "PartialResultListener received text length=${text.length}")
             _transcription.value = text
-
-            // Update history with partial result
             scope.launch(Dispatchers.IO) {
                 currentTranscriptionId?.let { id ->
                     transcriptionRepository.updateTranscription(id, partialText = text)
@@ -153,50 +107,169 @@ class VoiceInteractionManager(
         }
 
         sttRecognizer.setErrorListener { error ->
-            // On error, go back to listening (with debouncing)
-            val now = System.currentTimeMillis()
-            if (now - lastTransitionTime > MIN_TRANSITION_INTERVAL_MS && !isTransitioning) {
-                Log.w(tag, "STT Error: $error - transitioning to listening")
-                transitionToListening()
-            } else {
-                Log.w(tag, "STT Error: $error - ignoring (too soon)")
-            }
+            handleEvent(VoiceInteractionEvent.RecognitionError(error))
         }
+    }
 
-        // Audio Processing Loop (RMS & Buffer)
-        processingJob = scope.launch(Dispatchers.Default) {
-            audioRecorder.audioFlow.collect { chunk ->
-                //  Log.v(tag, "audioFlow chunk received, size=${chunk.size}, state=${_state.value}")
-                val rms = computeRms(chunk)
-                _rmsDb.value = if (rms > 0) (20 * log10(rms.toDouble())).toFloat() else 0f
-
-                if (_state.value == VoiceInteractionState.LISTENING) {
-                    addToRollingBuffer(chunk)
-                } else if (_state.value == VoiceInteractionState.RECOGNIZING) {
-                    if (sttRecognizer.isStreamBased && isRecognitionActive) {
-                        // Ensure all recognizer calls (start/stop/accept) happen on the main thread
-                        withContext(Dispatchers.Main.immediate) {
-                            sttRecognizer.acceptWaveForm(chunk)
-                        }
-                        // Save to file
-                        wavFileSaver.appendAudio(chunk)
+    fun handleEvent(event: VoiceInteractionEvent) {
+        Log.d(tag, "Handling event $event in state $currentState")
+        when (currentState) {
+            is InternalVoiceInteractionStateEnum.Idle -> {
+                when (event) {
+                    is VoiceInteractionEvent.Start -> {
+                        currentState = InternalVoiceInteractionStateEnum.Listening()
+                        startListening()
                     }
+                    else -> Log.w(tag, "Ignored event $event in Idle")
+                }
+            }
+            is InternalVoiceInteractionStateEnum.Listening -> {
+                when (event) {
+                    is VoiceInteractionEvent.SpeechDetected -> {
+                        currentAudioId = UUID.randomUUID()
+                        currentState = InternalVoiceInteractionStateEnum.Recognizing(currentAudioId!!)
+                        startRecognizing()
+                    }
+                    is VoiceInteractionEvent.Stop -> {
+                        currentState = InternalVoiceInteractionStateEnum.Idle
+                        stopAll()
+                    }
+                    else -> Log.w(tag, "Ignored event $event in Listening")
+                }
+            }
+            is InternalVoiceInteractionStateEnum.Recognizing -> {
+                when (event) {
+                    is VoiceInteractionEvent.SilenceDetected -> {
+                        sttRecognizer.stopRecognition()
+                        // Stay in Recognizing until result
+                    }
+                    is VoiceInteractionEvent.RecognitionResult -> {
+                        val text = event.text
+                        scope.launch(Dispatchers.IO) {
+                            currentTranscriptionId?.let { id ->
+                                transcriptionRepository.updateTranscription(id, text = text, state = "SUCCESS")
+                            } ?: run {
+                                val newId = transcriptionRepository.insertTranscription(text, state = "SUCCESS")
+                                Log.d(tag, "Inserted new transcription $newId")
+                            }
+                            currentTranscriptionId = null
+                        }
+                        currentState = InternalVoiceInteractionStateEnum.Listening()
+                        // Optionally restart listening if continuous
+                    }
+                    is VoiceInteractionEvent.RecognitionError -> {
+                        Log.w(tag, "Recognition error: ${event.error}")
+                        scope.launch(Dispatchers.IO) {
+                            currentTranscriptionId?.let { id ->
+                                transcriptionRepository.updateTranscription(id, state = "ERROR")
+                            }
+                            currentTranscriptionId = null
+                        }
+                        currentState = InternalVoiceInteractionStateEnum.Listening()
+                    }
+                    is VoiceInteractionEvent.Stop -> {
+                        currentState = InternalVoiceInteractionStateEnum.Idle
+                        stopAll()
+                    }
+                    else -> Log.w(tag, "Ignored event $event in Recognizing")
                 }
             }
         }
     }
 
+    fun start() {
+        handleEvent(VoiceInteractionEvent.Start)
+    }
+
     fun stop() {
-        Log.d(tag, "stop() called with state=${_state.value}")
-        _state.value = VoiceInteractionState.IDLE
+        handleEvent(VoiceInteractionEvent.Stop)
+    }
+
+    private fun startListening() {
+        Log.d(tag, "Starting listening")
+        audioRecorder.startRecording()
+        vadController.onSpeechDetected = {
+            handleEvent(VoiceInteractionEvent.SpeechDetected)
+        }
+        vadController.onSilenceDetected = {
+            handleEvent(VoiceInteractionEvent.SilenceDetected)
+        }
+        vadController.start()
+
+        processingJob = scope.launch(Dispatchers.Default) {
+            audioRecorder.audioFlow.collect { chunk ->
+                val rms = computeRms(chunk)
+                _rmsDb.value = if (rms > 0) (20 * log10(rms.toDouble())).toFloat() else 0f
+
+                when (currentState) {
+                    is InternalVoiceInteractionStateEnum.Listening -> addToRollingBuffer(chunk)
+                    is InternalVoiceInteractionStateEnum.Recognizing -> {
+                        if (sttRecognizer.isStreamBased) {
+                            withContext(Dispatchers.Main.immediate) {
+                                sttRecognizer.acceptWaveForm(chunk)
+                            }
+                            wavFileSaver.appendAudio(chunk)
+                        } else {
+                            // For non-stream, buffer until stop
+                            addToRollingBuffer(chunk)
+                        }
+                    }
+                    else -> {}
+                }
+            }
+        }
+    }
+
+    private fun startRecognizing() {
+        Log.d(tag, "Starting recognizing, audioId=$currentAudioId")
+        if (sttRecognizer.isStreamBased) {
+            (sttRecognizer as? CloudSTTRecognizer)?.setAudioId(currentAudioId!!)
+            val started = sttRecognizer.startRecognition()
+            if (!started) {
+                Log.w(tag, "Failed to start recognition")
+                currentState = InternalVoiceInteractionStateEnum.Listening()
+                return
+            }
+            val audioPath = wavFileSaver.startRecording()
+            scope.launch(Dispatchers.IO) {
+                recordingRepository.startRecording(currentAudioId!!)
+                currentTranscriptionId = transcriptionRepository.insertTranscription(
+                    text = "",
+                    state = "RECORDING",
+                    audioFilePath = audioPath
+                )
+            }
+            // Feed buffered audio
+            val iterator = rollingBuffer.iterator()
+            while (iterator.hasNext()) {
+                val buf = iterator.next()
+                sttRecognizer.acceptWaveForm(buf)
+                wavFileSaver.appendAudio(buf)
+            }
+            rollingBuffer.clear()
+            rollingBufferSamples = 0
+        } else {
+            // Non-stream: start recognition (clear internal buffer)
+            sttRecognizer.startRecognition()
+            // Feed buffered audio to recognizer
+            val iterator = rollingBuffer.iterator()
+            while (iterator.hasNext()) {
+                val buf = iterator.next()
+                sttRecognizer.acceptWaveForm(buf)
+            }
+            rollingBuffer.clear()
+            rollingBufferSamples = 0
+        }
+    }
+
+    private fun stopAll() {
         processingJob?.cancel()
         vadController.stop()
-        isRecognitionActive = false
         sttRecognizer.stopRecognition()
         audioRecorder.stopRecording()
         rollingBuffer.clear()
         rollingBufferSamples = 0
-        Log.d(tag, "stop() completed: state=IDLE, buffers cleared")
+        Log.d(tag, "Stopped all")
     }
 
     private fun addToRollingBuffer(chunk: ShortArray) {
@@ -205,123 +278,6 @@ class VoiceInteractionManager(
         while (rollingBufferSamples > MAX_BUFFER_SAMPLES) {
             val removed = rollingBuffer.removeFirst()
             rollingBufferSamples -= removed.size
-        }
-    }
-
-    private fun transitionToRecognizing() {
-        val now = System.currentTimeMillis()
-        if (isTransitioning) {
-            Log.w(tag, "transitionToRecognizing() - transition already in progress, ignoring")
-            return
-        }
-        if (now - lastTransitionTime < MIN_TRANSITION_INTERVAL_MS) {
-            Log.w(tag, "transitionToRecognizing() - transition too soon, ignoring")
-            return
-        }
-
-        isTransitioning = true
-        lastTransitionTime = now
-        Log.d(
-            tag,
-            "transitionToRecognizing() starting, isStreamBased=${sttRecognizer.isStreamBased}"
-        )
-
-        scope.launch(Dispatchers.Main) {
-            try {
-                _state.value = VoiceInteractionState.RECOGNIZING
-                Log.d(tag, "State changed to RECOGNIZING")
-
-                if (sttRecognizer.isStreamBased) {
-                    // Stream Mode: Keep recorder on, flush buffer, feed stream
-                    Log.d(
-                        tag,
-                        "Starting stream-based recognition. rollingBufferSamples=$rollingBufferSamples, chunks=${rollingBuffer.size}"
-                    )
-
-                    // Generate audioId and set on recognizer
-                    currentAudioId = UUID.randomUUID()
-                    (sttRecognizer as? CloudSTTRecognizer)?.setAudioId(currentAudioId!!)
-
-                    val started = sttRecognizer.startRecognition()
-                    if (!started) {
-                        Log.w(tag, "startRecognition() failed, reverting to LISTENING")
-                        _state.value = VoiceInteractionState.LISTENING
-                        currentAudioId = null
-                        return@launch
-                    }
-                    isRecognitionActive = true
-
-                    // Start saving to file and create Recording entry
-                    val audioPath = wavFileSaver.startRecording()
-                    scope.launch(Dispatchers.IO) {
-                        // Create Recording entry with audioId
-                        recordingRepository.startRecording(currentAudioId!!)
-                        Log.d(
-                            tag,
-                            "Started recording: Created Recording ${currentAudioId} with state RECORDING"
-                        )
-
-                        // Also create legacy transcription entry for compatibility
-                        currentTranscriptionId = transcriptionRepository.insertTranscription(
-                            text = "",
-                            state = "RECORDING",
-                            audioFilePath = audioPath
-                        )
-                    }
-
-                    val iterator = rollingBuffer.iterator()
-                    while (iterator.hasNext()) {
-                        val buf = iterator.next()
-                        Log.d(tag, "Feeding buffered chunk to recognizer, size=${buf.size}")
-                        sttRecognizer.acceptWaveForm(buf)
-                        wavFileSaver.appendAudio(buf)
-                    }
-                    rollingBuffer.clear()
-                    rollingBufferSamples = 0
-                    Log.d(tag, "Rolling buffer cleared after feeding to recognizer")
-                } else {
-                    // Exclusive Mode: Stop recorder (release mic), start recognizer
-                    // Note: Rolling buffer is lost/unused here because we can't feed it.
-                    audioRecorder.stopRecording()
-                    vadController.stop() // Stop VAD too as it needs audio
-                    delay(100) // Small delay to ensure mic is released
-                    sttRecognizer.startRecognition()
-                }
-            } finally {
-                isTransitioning = false
-                Log.d(tag, "transitionToRecognizing() finished")
-            }
-        }
-    }
-
-    private fun transitionToListening() {
-        if (isTransitioning) {
-            Log.w(tag, "transitionToListening() - transition already in progress, ignoring")
-            return
-        }
-
-        isTransitioning = true
-        lastTransitionTime = System.currentTimeMillis()
-        Log.d(tag, "transitionToListening() starting, isStreamBased=${sttRecognizer.isStreamBased}")
-
-        scope.launch(Dispatchers.Main) {
-            try {
-                isRecognitionActive = false
-                sttRecognizer.stopRecognition()
-                wavFileSaver.stopRecording()
-                _state.value = VoiceInteractionState.LISTENING
-                Log.d(tag, "State changed to LISTENING in transitionToListening()")
-
-                if (!sttRecognizer.isStreamBased) {
-                    // Exclusive Mode: Restart recorder and VAD
-                    delay(500) // Delay before restarting to avoid rapid cycling
-                    audioRecorder.startRecording()
-                    delay(100) // Small delay between recorder and VAD start
-                    vadController.start()
-                }
-            } finally {
-                isTransitioning = false
-            }
         }
     }
 

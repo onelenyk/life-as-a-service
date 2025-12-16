@@ -30,6 +30,8 @@ make run    # Start the application
 | `make ps` | Show running containers |
 | `make shell` | Enter container shell |
 
+All commands run against `docker-compose.yml` in this folder.
+
 ## Architecture
 
 ### Multi-stage Docker Build
@@ -50,8 +52,8 @@ make run    # Start the application
 ## API Endpoints
 
 - `GET /health` - Health check
-- `POST /stt` - Speech-to-text (HTTP)
-- `WS /ws/stt` - Speech-to-text (WebSocket)
+- `POST /stt/jobs` - Speech-to-text (HTTP)
+See `../CURRENT_STATE.md` for the full backend contract.
 
 ## Access
 

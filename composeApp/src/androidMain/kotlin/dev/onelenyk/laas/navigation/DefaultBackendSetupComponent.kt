@@ -1,612 +1,551 @@
 package dev.onelenyk.laas.navigation
 
-import androidx.compose.runtime.*
-import dev.onelenyk.laas.audio.reco.*
-import dev.onelenyk.laas.audio.websocket.*
-import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
-import dev.onelenyk.laas.ui.screens.*
-import dev.onelenyk.laas.data.config.AppConfig
-import dev.onelenyk.laas.data.config.getBackendConfig
-import dev.onelenyk.laas.navigation.BackendConfig
-import io.ktor.client.HttpClient
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.flow.first
+import android.Manifest
 import android.content.Context
-import dev.onelenyk.laas.audio.websocket.messages.WebSocketMessage
-import dev.onelenyk.laas.audio.websocket.messages.ConnectionState
-import dev.onelenyk.laas.audio.websocket.messages.ErrorMessage
-import dev.onelenyk.laas.audio.websocket.messages.FinalResultMessage
-import dev.onelenyk.laas.audio.websocket.messages.PartialResultMessage
-import dev.onelenyk.laas.audio.websocket.messages.SessionConfig
-import dev.onelenyk.laas.audio.websocket.messages.SessionStartedMessage
-import dev.onelenyk.laas.audio.websocket.messages.WebSocketMessageParser
-import dev.onelenyk.laas.data.config.getBackendConfig
+import android.media.MediaPlayer
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import androidx.annotation.RequiresPermission
+import androidx.compose.runtime.mutableStateOf
+import dev.onelenyk.laas.data.datastore.BackendConfig
+import dev.onelenyk.laas.data.datastore.BackendPreferences
+import dev.onelenyk.laas.data.repository.BackendRepository
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Default implementation of BackendSetupComponent
- * Handles all backend setup logic without ViewModel
+ * Handles HTTP backend testing logic with MVI-style state management
  */
 class DefaultBackendSetupComponent(
     private val httpClient: HttpClient,
     private val context: Context,
 ) : BackendSetupComponent, KoinComponent {
-    
-    private val appConfig: AppConfig by inject()
-    private val webSocketManager: WebSocketAudioManager by inject()
+
+    private val backendRepo: BackendRepository by inject()
+    private val backendPreferences = BackendPreferences(context)
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    
+
+    // Audio recording
+    private var audioRecord: AudioRecord? = null
+    private var recordingJob: kotlinx.coroutines.Job? = null
+    private val recordingPcmBuffer = java.io.ByteArrayOutputStream()
+
+    // Audio playback
+    private var mediaPlayer: MediaPlayer? = null
+
     // State
-    private val _config = mutableStateOf(BackendConfig())
-    
-    // Expose state as State object for Compose
-    override val configState: androidx.compose.runtime.State<BackendConfig> = _config
-    
-    private val _testResult = mutableStateOf<BackendTestResult>(BackendTestResult.Idle)
-    
-    // Expose test result as State object for Compose
-    override val testResultState: androidx.compose.runtime.State<BackendTestResult> = _testResult
+    private val _state = mutableStateOf(BackendSetupState())
+    override val state: androidx.compose.runtime.State<BackendSetupState> = _state
 
-    private val _logs = mutableStateOf<List<WebSocketLogEntry>>(emptyList())
+    // Computed state (derived from the consolidated state)
+    private val isConfigValid: Boolean
+        get() = _state.value.run {
+            val host = host.trim()
+            val port = port.trim()
+            host.isNotEmpty() && host != "0.0.0.0" && port.isNotEmpty() && port.toIntOrNull() != null
+        }
 
-    // Expose logs as State object for Compose
-    override val logs: androidx.compose.runtime.State<List<WebSocketLogEntry>> = _logs
+    private val baseUrl: String
+        get() = _state.value.run {
+            val host = host.trim()
+            val port = port.trim()
+            "http://$host:$port"
+        }
 
-    // Connection state from WebSocket manager
-    private val _connectionState = mutableStateOf(ConnectionState(isConnected = false))
-    override val connectionState: androidx.compose.runtime.State<ConnectionState> = _connectionState
+    private val canTestHealth: Boolean
+        get() = isConfigValid && !_state.value.isLoading
 
+    private val canStartSession: Boolean
+        get() = isConfigValid && _state.value.sessionState == SessionState.None && !_state.value.isLoading
+
+    private val canFinishSession: Boolean
+        get() = _state.value.sessionState == SessionState.Active && !_state.value.isLoading
+
+    private val canTestSTT: Boolean
+        get() = _state.value.sessionState == SessionState.Active && !_state.value.isLoading
+
+    // Initialize state from persistent storage
     init {
-        // Load config from local storage using clean extension function
         scope.launch {
-            appConfig.getBackendConfig().collect { config ->
-                _config.value = config
-            }
-        }
-        
-        // Listen to WebSocket connection state changes
-        scope.launch {
-            webSocketManager.connectionState.collect { state ->
-                _connectionState.value = state
-                addLog("Connection state: ${state.statusText}", LogDirection.INFO,
-                      "isConnected=${state.isConnected}, error=${state.lastError}")
-
-                // Save config when successfully connected
-                if (state.isConnected) {
-                    val config = _config.value
-                    appConfig.saveHostConfig(config.host, config.port.toString(), config.useHttps)
-                    appConfig.saveLastConnected(config.host, config.port.toString())
+            backendPreferences.backendConfig.collect { savedConfig ->
+                updateState {
+                    copy(
+                        host = savedConfig.host,
+                        port = savedConfig.port,
+                        isConfigValid = isConfigValidFor(savedConfig.host, savedConfig.port)
+                    )
                 }
-            }
-        }
-
-        // Listen to WebSocket messages
-        scope.launch {
-            webSocketManager.messages.collect { message ->
-                when (message) {
-                    is PartialResultMessage -> {
-                        addLog("Partial Result", LogDirection.RECEIVED, message.text)
-                    }
-                    is FinalResultMessage -> {
-                        addLog("Final Result", LogDirection.RECEIVED, message.text)
-                    }
-                    is ErrorMessage -> {
-                        addLog("Error", LogDirection.RECEIVED, message.error)
-                    }
-                    is SessionStartedMessage -> {
-                        addLog("Session Started", LogDirection.RECEIVED, "sessionId: ${message.sessionId}")
-                    }
-                    else -> {
-                        addLog("Unknown Message", LogDirection.RECEIVED, message::class.simpleName)
-                    }
-                }
+                updateComputedFlags()
+                setupRepositoryConfig()
             }
         }
     }
 
-    private fun addLog(message: String, direction: LogDirection = LogDirection.INFO, details: String? = null) {
-        val newLog = WebSocketLogEntry(
-            timestamp = System.currentTimeMillis(),
-            direction = direction,
-            message = message,
-            details = details
-        )
-        _logs.value = (_logs.value + newLog).takeLast(100) // Keep last 100 logs
+    // Helper methods
+    private fun addLog(message: String) {
+        val timestamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+        updateState { copy(logs = logs + "[$timestamp] $message") }
     }
 
-    
+    private fun updateState(update: BackendSetupState.() -> BackendSetupState) {
+        _state.value = update(_state.value)
+    }
+
+    private fun isConfigValidFor(host: String, port: String): Boolean {
+        val trimmedHost = host.trim()
+        val trimmedPort = port.trim()
+        return trimmedHost.isNotEmpty() && trimmedHost != "0.0.0.0" &&
+               trimmedPort.isNotEmpty() && trimmedPort.toIntOrNull() != null
+    }
+
+    private fun updateComputedFlags() {
+        val currentState = _state.value
+        val newCanTestHealth = currentState.isConfigValid && !currentState.isLoading
+        val newCanStartSession = currentState.isConfigValid &&
+                                currentState.sessionState == SessionState.None &&
+                                !currentState.isLoading
+        val newCanFinishSession = currentState.sessionState == SessionState.Active &&
+                                 !currentState.isLoading
+        val newCanEnqueueSTTJob = currentState.sessionState == SessionState.Active &&
+                                 !currentState.isLoading
+        val newCanGetSTTResult = currentState.currentSttJobId != null &&
+                                !currentState.isLoading
+        val newCanRecordAudio = currentState.sessionState == SessionState.Active &&
+                               !currentState.isLoading && !currentState.isRecording
+        val newCanPlayAudio = currentState.recordedAudioBytes != null &&
+                             !currentState.isLoading && !currentState.isRecording
+
+        updateState {
+            copy(
+                canTestHealth = newCanTestHealth,
+                canStartSession = newCanStartSession,
+                canFinishSession = newCanFinishSession,
+                canEnqueueSTTJob = newCanEnqueueSTTJob,
+                canGetSTTResult = newCanGetSTTResult,
+                canRecordAudio = newCanRecordAudio,
+                canPlayAudio = newCanPlayAudio
+            )
+        }
+    }
+
+    private fun setupRepositoryConfig() {
+        backendRepo.setupConfig(baseUrl)
+    }
+
     override fun updateHost(host: String) {
-        _config.value = _config.value.copy(host = host.trim())
-        saveToProvider()
-        saveConfigToLocal()
-    }
-    
-    override fun updatePort(port: String) {
-        _config.value = _config.value.copy(port = port.toIntOrNull() ?: 8000)
-        saveToProvider()
-        saveConfigToLocal()
-    }
-    
-    override fun updateUseHttps(useHttps: Boolean) {
-        _config.value = _config.value.copy(useHttps = useHttps)
-        saveToProvider()
-        saveConfigToLocal()
-    }
-    
-    override fun updateTransport(transport: TransportType) {
-        _config.value = _config.value.copy(transport = transport)
-        saveToProvider()
-        saveConfigToLocal()
-    }
-    
-    override fun testHttpHealth() {
+        updateState { copy(host = host, isConfigValid = isConfigValidFor(host, port)) }
+        updateComputedFlags()
         scope.launch {
-            _testResult.value = BackendTestResult.Testing
+            backendPreferences.saveBackendConfig(
+                BackendConfig(host = host, port = _state.value.port)
+            )
+            setupRepositoryConfig()
+        }
+    }
+
+    override fun updatePort(port: String) {
+        updateState { copy(port = port, isConfigValid = isConfigValidFor(host, port)) }
+        updateComputedFlags()
+        scope.launch {
+            backendPreferences.saveBackendConfig(
+                BackendConfig(host = _state.value.host, port = port)
+            )
+            setupRepositoryConfig()
+        }
+    }
+
+    override fun testHealth() {
+        updateState { copy(isLoading = true) }
+        updateComputedFlags()
+        scope.launch {
+            addLog("Testing health...")
             try {
-                val cfg = _config.value
-                val success = webSocketManager.testHttpConnection(cfg.host, cfg.port, cfg.useHttps)
-                
-                if (success) {
-                    _testResult.value = BackendTestResult.Success("HTTP OK: Connection successful")
+                val result = backendRepo.getHealth()
+                if (result.isSuccess) {
+                    val response = result.getOrNull()!!
+                    addLog("Health OK: ${response.status}")
+                    updateState { copy(connectionStatus = ConnectionStatus.Connected) }
                 } else {
-                    _testResult.value = BackendTestResult.Error("HTTP health check failed")
+                    val exception = result.exceptionOrNull()
+                    addLog("Health failed: ${exception?.message}")
+                    updateState { copy(connectionStatus = ConnectionStatus.Error) }
                 }
-            } catch (e: Exception) {
-                android.util.Log.e("BackendSetup", "HTTP health failed", e)
-                _testResult.value = BackendTestResult.Error("HTTP health failed: ${e.message}")
+            } finally {
+                updateState { copy(isLoading = false) }
+                updateComputedFlags()
             }
         }
     }
-    
-    override fun testWebSocketConnection() {
+
+    override fun startSession() {
+        updateState { copy(sessionState = SessionState.Starting, isLoading = true) }
+        updateComputedFlags()
         scope.launch {
-            _testResult.value = BackendTestResult.Testing
-            
+            addLog("Starting session...")
             try {
-                val cfg = _config.value
-                android.util.Log.d("BackendSetup", "Testing WebSocket connection")
-                
-                // Start connection attempt
-                val connected = try {
-                    withTimeout(10000) { // 10 second timeout
-                        webSocketManager.connect(
-                            host = cfg.host,
-                            port = cfg.port,
-                            useHttps = cfg.useHttps,
-                            language = "uk"
+                val result = backendRepo.startSession()
+                if (result.isSuccess) {
+                    val response = result.getOrNull()!!
+                    updateState {
+                        copy(
+                            currentSessionId = response.session_id,
+                            sessionState = SessionState.Active
                         )
                     }
-                } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                    android.util.Log.e("BackendSetup", "WebSocket connection timeout")
-                    false
-                }
-                
-                if (connected) {
-                    val sessionId = webSocketManager.getSessionId()
-                    _testResult.value = BackendTestResult.Success("WebSocket session started: $sessionId")
-                    
-                    // Disconnect after test
-                    webSocketManager.disconnect()
+                    updateComputedFlags()
+                    addLog("Session started: ${response.session_id}")
                 } else {
-                    // Wait a bit to see if connection state updates
-                    delay(2000)
-                    if (webSocketManager.connectionState.value.isConnected) {
-                        val sessionId = webSocketManager.getSessionId() ?: "unknown"
-                        _testResult.value = BackendTestResult.Success("WebSocket connected: $sessionId")
-                        webSocketManager.disconnect()
-                    } else {
-                        _testResult.value = BackendTestResult.Error("WebSocket connection failed")
+                    val exception = result.exceptionOrNull()
+                    updateState { copy(sessionState = SessionState.None) }
+                    updateComputedFlags()
+                    addLog("Session start failed: ${exception?.message}")
+                }
+            } finally {
+                updateState { copy(isLoading = false) }
+                updateComputedFlags()
+            }
+        }
+    }
+
+    override fun finishSession() {
+        val sessionId = _state.value.currentSessionId ?: return
+        updateState { copy(sessionState = SessionState.Finishing, isLoading = true) }
+        updateComputedFlags()
+        scope.launch {
+            addLog("Finishing session...")
+            try {
+                val result = backendRepo.finishSession(sessionId)
+                if (result.isSuccess) {
+                    updateState {
+                        copy(
+                            sessionState = SessionState.None,
+                            currentSessionId = null
+                        )
+                    }
+                    updateComputedFlags()
+                    addLog("Session finished")
+                } else {
+                    val exception = result.exceptionOrNull()
+                    updateState { copy(sessionState = SessionState.Active) } // Revert back to active
+                    updateComputedFlags()
+                    addLog("Session finish failed: ${exception?.message}")
+                }
+            } finally {
+                updateState { copy(isLoading = false) }
+                updateComputedFlags()
+            }
+        }
+    }
+
+    override fun enqueueSTTJob() {
+        val sessionId = _state.value.currentSessionId ?: return
+        updateState { copy(isLoading = true) }
+        updateComputedFlags()
+        scope.launch {
+            addLog("Enqueueing STT job...")
+            try {
+                // Read real audio data from assets
+                val audioBytes = context.assets.open("wokbalance.wav").use { inputStream ->
+                    inputStream.readBytes()
+                }
+                addLog("Loaded audio file: ${audioBytes.size} bytes")
+
+                val result = backendRepo.enqueueSTTJob(audioBytes, sessionId)
+                if (result.isSuccess) {
+                    val response = result.getOrNull()!!
+                    updateState { copy(currentSttJobId = response.job_id) }
+                    addLog("STT job enqueued: ${response.job_id}")
+                } else {
+                    val exception = result.exceptionOrNull()
+                    addLog("STT enqueue failed: ${exception?.message}")
+                }
+            } catch (e: Exception) {
+                addLog("Failed to read audio file: ${e.message}")
+            } finally {
+                updateState { copy(isLoading = false) }
+                updateComputedFlags()
+            }
+        }
+    }
+
+    @RequiresPermission(Manifest.permission.RECORD_AUDIO)
+    override fun startAudioRecording() {
+        try {
+            val sampleRate = 16000
+            val channelConfig = AudioFormat.CHANNEL_IN_MONO
+            val audioFormat = AudioFormat.ENCODING_PCM_16BIT
+            val minBuffer = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+            if (minBuffer == AudioRecord.ERROR || minBuffer == AudioRecord.ERROR_BAD_VALUE) {
+                throw IllegalStateException("AudioRecord.getMinBufferSize failed: $minBuffer")
+            }
+
+            recordingPcmBuffer.reset()
+            audioRecord = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                channelConfig,
+                audioFormat,
+                minBuffer * 2
+            )
+
+            if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
+                throw IllegalStateException("AudioRecord not initialized")
+            }
+
+            audioRecord?.startRecording()
+
+            recordingJob = scope.launch(Dispatchers.IO) {
+                val buf = ByteArray(minBuffer)
+                while (isActive) {
+                    val n = audioRecord?.read(buf, 0, buf.size) ?: break
+                    if (n > 0) {
+                        recordingPcmBuffer.write(buf, 0, n)
                     }
                 }
-            } catch (e: Exception) {
-                android.util.Log.e("BackendSetup", "WebSocket connection failed", e)
-                _testResult.value = BackendTestResult.Error("WebSocket failed: ${e.message}")
             }
-        }
-    }
-    
-    override fun testWebSocketSTT() {
-        scope.launch {
-            _testResult.value = BackendTestResult.Testing
-            try {
-                val cfg = _config.value
-                android.util.Log.d("BackendSetup", "Testing WebSocket STT")
-                
-                val connected = webSocketManager.connect(
-                    host = cfg.host,
-                    port = cfg.port,
-                    useHttps = cfg.useHttps,
-                    language = "uk"
-                )
-                
-                if (!connected) {
-                    _testResult.value = BackendTestResult.Error("Failed to connect for STT test")
-                    return@launch
-                }
-                
-                // Generate and send test audio
-                android.util.Log.d("BackendSetup", "Generating test audio for STT")
-                val silenceAudio = generateSilenceWav(16000, 1) // 1 second at 16kHz
-                
-                val success = webSocketManager.sendAudio(silenceAudio, isFinal = true)
-                if (!success) {
-                    _testResult.value = BackendTestResult.Error("Failed to send audio")
-                    webSocketManager.disconnect()
-                    return@launch
-                }
-                
-                // Wait for transcription response
-                android.util.Log.d("BackendSetup", "Waiting for STT transcription response...")
-                
-                var finalResult: String? = null
-                var partialResults = mutableListOf<String>()
-                
-                // Collect responses (partial + final) with timeout
-                var sessionStarted = false
-                try {
-                    withTimeout(5000) { // 5 second timeout
-                        webSocketManager.messages.take(1).collect { message: WebSocketMessage ->
-                            when (message) {
-                                is SessionStartedMessage -> {
-                                    android.util.Log.d("BackendSetup", "Session started successfully: ${message.sessionId}")
-                                    sessionStarted = true
-                                    _testResult.value = BackendTestResult.Success("STT Test: Session established successfully")
-                                }
-                                is PartialResultMessage -> {
-                                    partialResults.add(message.text)
-                                    android.util.Log.d("BackendSetup", "Partial result: ${message.text}")
-                                }
-                                is FinalResultMessage -> {
-                                    finalResult = message.text
-                                    android.util.Log.d("BackendSetup", "Final result: ${message.text}")
-                                }
-                                is ErrorMessage -> {
-                                    _testResult.value = BackendTestResult.Error("STT Error: ${message.error}")
-                                    return@collect
-                                }
-                                else -> {
-                                    android.util.Log.d("BackendSetup", "Unexpected message type: ${message.type}")
-                                }
-                            }
-                        }
-                    }
-                } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                    android.util.Log.d("BackendSetup", "STT test timeout, checking connection state")
-                    // Check if we at least established a connection
-                    if (webSocketManager.connectionState.value.isConnected) {
-                        sessionStarted = true
-                        _testResult.value = BackendTestResult.Success("STT Test: Connection established (no response)")
-                    }
-                }
-                
-                webSocketManager.disconnect()
-                
-                // If we got here without session started, show success anyway
-                if (!sessionStarted && _testResult.value is BackendTestResult.Testing) {
-                    _testResult.value = BackendTestResult.Success("STT Test: Connection established")
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("BackendSetup", "WebSocket STT failed", e)
-                _testResult.value = BackendTestResult.Error("WebSocket STT failed: ${e.message}")
-                webSocketManager.disconnect()
-            }
-        }
-    }
-    
-    override fun testAudioFile() {
-        scope.launch {
-            _testResult.value = BackendTestResult.Testing
-            try {
-                // Get backend configuration
-                val backendConfig = appConfig.getBackendConfig().first()
 
-                android.util.Log.d("BackendSetup", "Testing audio file transmission")
+            updateState { copy(isRecording = true) }
+            updateComputedFlags()
+            addLog("Started audio recording...")
 
-                // Read the audio file from assets
-                val audioData = readAudioFile("wokbalance.wav")
-                if (audioData == null) {
-                    _testResult.value = BackendTestResult.Error("Could not read audio file wokbalance.wav")
-                    return@launch
-                }
-
-                addLog("Transcribing audio file: wokbalance.wav (${audioData.size} bytes)")
-                addLog("Connecting to: ${backendConfig.host}:${backendConfig.port}")
-
-                // Use the new transcribeFile method that handles connection automatically
-                val result = webSocketManager.transcribeFile(
-                    audioBytes = audioData,
-                    host = backendConfig.host,
-                    port = backendConfig.port
-                )
-
-                if (result != null) {
-                    android.util.Log.d("BackendSetup", "Transcription successful: $result")
-                    _testResult.value = BackendTestResult.Success("Audio transcribed: $result")
-                    addLog("✓ Transcription successful: $result")
-                } else {
-                    _testResult.value = BackendTestResult.Error("Transcription failed - no result")
-                    addLog("✗ Transcription failed - no result")
-                }
-
-            } catch (e: Exception) {
-                android.util.Log.e("BackendSetup", "Audio file test failed", e)
-                _testResult.value = BackendTestResult.Error("Audio file test failed: ${e.message}")
-                addLog("✗ Audio file test failed: ${e.message}")
-            }
-        }
-    }
-
-    override fun testIntegration() {
-        scope.launch {
-            _testResult.value = BackendTestResult.Testing
-            addLog("🧪 Starting comprehensive integration test")
-
-            try {
-                // Step 1: Test HTTP health
-                addLog("Step 1: Testing HTTP health endpoint")
-                testHttpHealth()
-                delay(1000) // Wait for result
-
-                // Step 2: Test WebSocket connection
-                addLog("Step 2: Testing WebSocket connection")
-                testWebSocketConnection()
-                delay(2000) // Wait for connection
-
-                // Step 3: Test STT functionality
-                if (webSocketManager.isConnected()) {
-                    addLog("Step 3: Testing STT with audio file")
-                    testAudioFile()
-                } else {
-                    _testResult.value = BackendTestResult.Error("WebSocket connection failed - cannot test STT")
-                    addLog("✗ Integration test failed: No WebSocket connection")
-                }
-
-            } catch (e: Exception) {
-                android.util.Log.e("BackendSetup", "Integration test failed", e)
-                _testResult.value = BackendTestResult.Error("Integration test failed: ${e.message}")
-                addLog("✗ Integration test failed: ${e.message}")
-            }
-        }
-    }
-
-    private fun readAudioFile(filename: String): ByteArray? {
-        return try {
-            // Read from Android assets
-            val assetManager = context.assets
-            val inputStream = assetManager.open(filename)
-            
-            val bytes = inputStream.readBytes()
-            inputStream.close()
-            android.util.Log.d("BackendSetup", "Successfully read audio file from assets: $filename (${bytes.size} bytes)")
-            bytes
         } catch (e: Exception) {
-            android.util.Log.e("BackendSetup", "Error reading audio file from assets", e)
-            null
+            addLog("Failed to start recording: ${e.message}")
+            cleanupRecording()
         }
     }
-    
-    override fun goBack() {
-        // Navigation handled by parent
-    }
-    
-    /**
-     * Get current connection state for UI updates
-     */
-    fun fetchConnectionState(): ConnectionState = webSocketManager.connectionState.value
-    
-    /**
-     * Check if WebSocket is connected
-     */
-    fun isWebSocketConnected(): Boolean = webSocketManager.isConnected()
-    
-    /**
-     * Get session ID for current connection
-     */
-    fun getSessionId(): String? = webSocketManager.getSessionId()
-    
-    private fun saveToProvider() {
-        CloudSTTConfigProvider.updateConfig(toCloudSTTConfig())
-    }
-    
-    /**
-     * Save configuration to local storage
-     */
-    fun saveConfigToLocal() {
-        val config = _config.value
-        scope.launch {
-            appConfig.saveHostConfig(config.host, config.port.toString(), config.useHttps)
-        }
-    }
-    
-    /**
-     * Handle QR code scan result - save config and connect
-     */
-    fun handleQRScanResult(ip: String, port: String, useHttps: Boolean = false) {
-        _config.value = BackendConfig(
-            host = ip,
-            port = port.toIntOrNull() ?: 8000,
-            useHttps = useHttps,
-            transport = TransportType.WEBSOCKET
-        )
-        
-        // Save to local storage
-        scope.launch {
-            appConfig.saveHostConfig(ip, port, useHttps)
-        }
-        
-        // Update provider
-        saveToProvider()
-    }
-    
-    private fun toCloudSTTConfig(): CloudSTTConfig {
-        return CloudSTTConfig(
-            host = _config.value.host,
-            port = _config.value.port,
-            useHttps = _config.value.useHttps,
-            transport = _config.value.transport,
-            language = "uk"
-        )
-    }
-    
-    private fun fromCloudSTTConfig(config: CloudSTTConfig): BackendConfig {
-        return BackendConfig(
-            host = config.host,
-            port = config.port,
-            useHttps = config.useHttps,
-            transport = config.transport
-        )
-    }
-    
-    private fun generateSilenceWav(sampleRate: Int, durationSeconds: Int): ByteArray {
-        val samples = sampleRate * durationSeconds
-        val dataSize = samples * 2
-        val totalSize = 44 + dataSize
-        
-        android.util.Log.d("BackendSetup", "Generating WAV: sampleRate=$sampleRate, duration=${durationSeconds}s, samples=$samples, dataSize=$dataSize")
-        
-        val header = java.io.ByteArrayOutputStream()
-        
-        // WAV header
-        header.write("RIFF".toByteArray())
-        header.write(intToByteArray(totalSize))
-        header.write("WAVE".toByteArray())
-        header.write("fmt ".toByteArray())
-        header.write(intToByteArray(16)) // fmt chunk size
-        header.write(shortToByteArray(1)) // PCM format
-        header.write(shortToByteArray(1)) // mono
-        header.write(intToByteArray(sampleRate)) // sample rate
-        header.write(intToByteArray(sampleRate * 2)) // byte rate
-        header.write(shortToByteArray(2)) // block align
-        header.write(shortToByteArray(16)) // bits per sample
-        header.write("data".toByteArray())
-        header.write(intToByteArray(dataSize))
-        
-        // Silence data (all zeros)
-        val silenceData = ByteArray(dataSize)
-        
-        return header.toByteArray() + silenceData
-    }
-    
-    private fun intToByteArray(value: Int): ByteArray {
-        return byteArrayOf(
-            (value and 0xFF).toByte(),
-            ((value shr 8) and 0xFF).toByte(),
-            ((value shr 16) and 0xFF).toByte(),
-            ((value shr 24) and 0xFF).toByte()
-        )
-    }
-    
-    private fun shortToByteArray(value: Int): ByteArray {
-        return byteArrayOf(
-            (value and 0xFF).toByte(),
-            ((value shr 8) and 0xFF).toByte()
-        )
-    }
-    
-    override fun connect() {
-        scope.launch {
-            addLog("Manual connect requested")
-            val cfg = _config.value
-            try {
-                val success = webSocketManager.connect(
-                    host = cfg.host,
-                    port = cfg.port,
-                    useHttps = cfg.useHttps,
-                    language = "uk"
+
+    override fun stopAudioRecording() {
+        try {
+            recordingJob?.cancel()
+            recordingJob = null
+
+            audioRecord?.apply {
+                try {
+                    stop()
+                } catch (e: IllegalStateException) {
+                    // ignore
+                }
+                release()
+            }
+            audioRecord = null
+
+            val pcmBytes = recordingPcmBuffer.toByteArray()
+            val recordedBytes = if (pcmBytes.isNotEmpty()) {
+                createWavBytesFromPcm16(pcmBytes, sampleRate = 16000, channels = 1)
+            } else {
+                null
+            }
+
+            updateState {
+                copy(
+                    isRecording = false,
+                    recordedAudioBytes = recordedBytes
                 )
-                addLog("Connect result: $success")
-            } catch (e: Exception) {
-                addLog("Connect exception: ${e.message}")
+            }
+            updateComputedFlags()
+
+            addLog("Recording stopped. Audio size: ${recordedBytes?.size ?: 0} bytes")
+
+        } catch (e: Exception) {
+            addLog("Failed to stop recording: ${e.message}")
+            cleanupRecording()
+        }
+    }
+
+    private fun createWavBytesFromPcm16(pcm16le: ByteArray, sampleRate: Int, channels: Int): ByteArray {
+        val bitsPerSample = 16
+        val dataSize = pcm16le.size
+        val totalSize = 44 + dataSize
+        val buffer = ByteBuffer.allocate(totalSize).order(ByteOrder.LITTLE_ENDIAN)
+
+        buffer.put("RIFF".toByteArray())
+        buffer.putInt(totalSize - 8)
+        buffer.put("WAVE".toByteArray())
+        buffer.put("fmt ".toByteArray())
+        buffer.putInt(16)
+        buffer.putShort(1)
+        buffer.putShort(channels.toShort())
+        buffer.putInt(sampleRate)
+        buffer.putInt(sampleRate * channels * bitsPerSample / 8)
+        buffer.putShort((channels * bitsPerSample / 8).toShort())
+        buffer.putShort(bitsPerSample.toShort())
+        buffer.put("data".toByteArray())
+        buffer.putInt(dataSize)
+        buffer.put(pcm16le)
+        return buffer.array()
+    }
+
+    override fun enqueueRecordedAudio() {
+        val sessionId = _state.value.currentSessionId ?: return
+        val audioBytes = _state.value.recordedAudioBytes ?: run {
+            addLog("No recorded audio available")
+            return
+        }
+
+        updateState { copy(isLoading = true) }
+        updateComputedFlags()
+
+        scope.launch {
+            addLog("Enqueueing recorded audio...")
+            try {
+                val result = backendRepo.enqueueSTTJob(audioBytes, sessionId)
+                if (result.isSuccess) {
+                    val response = result.getOrNull()!!
+                    updateState { copy(currentSttJobId = response.job_id) }
+                    addLog("Recorded audio STT job enqueued: ${response.job_id}")
+                } else {
+                    val exception = result.exceptionOrNull()
+                    addLog("Recorded audio enqueue failed: ${exception?.message}")
+                }
+            } finally {
+                updateState { copy(isLoading = false) }
+                updateComputedFlags()
             }
         }
     }
 
-    override fun disconnect() {
-        addLog("Manual disconnect requested")
-        scope.launch {
-            webSocketManager.disconnect()
-            addLog("Disconnected")
+    override fun playRecordedAudio() {
+        val audioBytes = _state.value.recordedAudioBytes ?: run {
+            addLog("No recorded audio available to play")
+            return
+        }
+
+        try {
+            // Stop any existing playback
+            stopAudioPlayback()
+
+            // Create temporary file for playback
+            val tempFile = File.createTempFile("playback_audio", ".wav", context.cacheDir)
+            tempFile.writeBytes(audioBytes)
+
+            // Create and configure MediaPlayer
+            mediaPlayer = MediaPlayer().apply {
+                setDataSource(tempFile.absolutePath)
+                setOnPreparedListener {
+                    start()
+                    updateState { copy(isPlayingAudio = true) }
+                    addLog("Started audio playback")
+                }
+                setOnCompletionListener {
+                    updateState { copy(isPlayingAudio = false) }
+                    addLog("Audio playback completed")
+                    cleanupPlayback()
+                }
+                setOnErrorListener { _, what, extra ->
+                    addLog("Audio playback error: $what, $extra")
+                    updateState { copy(isPlayingAudio = false) }
+                    cleanupPlayback()
+                    true
+                }
+                prepareAsync()
+            }
+
+        } catch (e: Exception) {
+            addLog("Failed to start audio playback: ${e.message}")
+            cleanupPlayback()
         }
     }
 
-    override fun openQrScanner() {
-        addLog("QR scanner opened")
-        // Navigation to QR scanner handled by caller
+    override fun getSTTResult() {
+        val jobId = _state.value.currentSttJobId ?: return
+        updateState { copy(isLoading = true) }
+        updateComputedFlags()
+        scope.launch {
+            addLog("Getting STT result for job: $jobId")
+            try {
+                val waitResult = backendRepo.waitForSTTJob(jobId)
+                if (waitResult.isSuccess) {
+                    val waitResponse = waitResult.getOrNull()!!
+                    addLog("STT result: ${waitResponse.result?.text ?: "No text"}")
+                } else {
+                    val exception = waitResult.exceptionOrNull()
+                    addLog("STT wait failed: ${exception?.message}")
+                }
+            } finally {
+                updateState { copy(isLoading = false) }
+                updateComputedFlags()
+            }
+        }
+    }
+
+    private fun stopAudioPlayback() {
+        try {
+            mediaPlayer?.apply {
+                if (isPlaying) {
+                    stop()
+                }
+                release()
+            }
+            mediaPlayer = null
+            updateState { copy(isPlayingAudio = false) }
+        } catch (e: Exception) {
+            // Ignore cleanup errors
+        }
+    }
+
+    private fun cleanupPlayback() {
+        try {
+            mediaPlayer?.release()
+            mediaPlayer = null
+            updateState { copy(isPlayingAudio = false) }
+        } catch (e: Exception) {
+            // Ignore cleanup errors
+        }
+    }
+
+    private fun cleanupRecording() {
+        try {
+            recordingJob?.cancel()
+            recordingJob = null
+
+            audioRecord?.apply {
+                try {
+                    stop()
+                } catch (e: IllegalStateException) {
+                    // ignore
+                }
+                release()
+            }
+        } catch (e: Exception) {
+            // Ignore cleanup errors
+        }
+        audioRecord = null
+        recordingPcmBuffer.reset()
+        updateState { copy(isRecording = false, recordedAudioBytes = null) }
+        updateComputedFlags()
+    }
+
+    override fun clearLogs() {
+        updateState { copy(logs = emptyList()) }
     }
 
     override fun handleQRScanResult(qrData: String) {
         addLog("QR scan result: $qrData")
         try {
-            // Parse QR data - expect format: "host:port" or "wss://host:port"
-            val parsedConfig = parseQrData(qrData)
-            if (parsedConfig != null) {
-                _config.value = parsedConfig
-                addLog("Configuration updated from QR: ${parsedConfig.host}:${parsedConfig.port}")
-            } else {
-                addLog("Invalid QR format: $qrData")
-            }
+            val url = java.net.URL(qrData)
+            val host = url.host
+            val port = url.port.toString().takeIf { it != "-1" } ?: "80"
+            updateHost(host)
+            updatePort(port)
         } catch (e: Exception) {
-            addLog("Error parsing QR data: ${e.message}")
+            addLog("Failed to parse QR data: ${e.message}")
         }
     }
 
-    override fun clearLogs() {
-        _logs.value = emptyList()
-    }
-
-    private fun parseQrData(qrData: String): BackendConfig? {
-        return try {
-            // Handle different QR formats:
-            // "192.168.1.100:8000"
-            // "ws://192.168.1.100:8000"
-            // "wss://192.168.1.100:8000"
-
-            val cleanData = qrData.trim()
-
-            when {
-                cleanData.startsWith("wss://") -> {
-                    val withoutProtocol = cleanData.substring(6)
-                    val parts = withoutProtocol.split(":")
-                    if (parts.size == 2) {
-                        BackendConfig(
-                            host = parts[0],
-                            port = parts[1].toIntOrNull() ?: 8000,
-                            useHttps = true,
-                            transport = TransportType.WEBSOCKET
-                        )
-                    } else null
-                }
-                cleanData.startsWith("ws://") -> {
-                    val withoutProtocol = cleanData.substring(5)
-                    val parts = withoutProtocol.split(":")
-                    if (parts.size == 2) {
-                        BackendConfig(
-                            host = parts[0],
-                            port = parts[1].toIntOrNull() ?: 8000,
-                            useHttps = false,
-                            transport = TransportType.WEBSOCKET
-                        )
-                    } else null
-                }
-                cleanData.contains(":") -> {
-                    // Assume format "host:port"
-                    val parts = cleanData.split(":")
-                    if (parts.size == 2) {
-                        BackendConfig(
-                            host = parts[0],
-                            port = parts[1].toIntOrNull() ?: 8000,
-                            useHttps = false,
-                            transport = TransportType.WEBSOCKET
-                        )
-                    } else null
-                }
-                else -> null
-            }
-        } catch (e: Exception) {
-            null
-        }
+    override fun goBack() {
+        // Navigation handled by parent component
     }
 
     /**

@@ -4,7 +4,7 @@ import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
 import com.arkivanov.decompose.value.update
-import dev.onelenyk.laas.audio.orchestrator.VoiceInteractionState
+import dev.onelenyk.laas.audio.orchestrator.VoiceInteractionStateEnum as VoiceInteractionState
 import dev.onelenyk.laas.data.database.Transcription
 import dev.onelenyk.laas.data.repository.TranscriptionRepository
 import dev.onelenyk.laas.navigation.BackendConfig
@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
-import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
+// import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager // Removed as WebSocket deprecated
 import dev.onelenyk.laas.data.config.AppConfig
 import dev.onelenyk.laas.data.config.getBackendConfig
 import android.util.Log
@@ -25,6 +25,7 @@ import java.io.File
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import kotlinx.coroutines.flow.first
+import dev.onelenyk.laas.audio.orchestrator.VoiceInteractionStateEnum
 
 interface MainComponent {
     val model: Value<Model>
@@ -39,7 +40,7 @@ interface MainComponent {
     data class Model(
         val currentText: String,
         val transcriptionHistory: List<Transcription>,
-        val voiceState: VoiceInteractionState,
+        val voiceState: VoiceInteractionStateEnum,
         val rmsDb: Float,
         val permissionStatus: PermissionStatus,
         val recordingDuration: Long = 0L  // Duration in milliseconds
@@ -59,7 +60,7 @@ class DefaultMainComponent(
     private val onNavigateToHistory: () -> Unit
 ) : MainComponent, ComponentContext by componentContext, KoinComponent {
     private val tag = "MainComponent"
-    private val webSocketManager: WebSocketAudioManager by inject()
+    // private val webSocketManager: WebSocketAudioManager by inject() // Removed as WebSocket deprecated
     private val appConfig: AppConfig by inject()
 
     private val scope = coroutineScope
@@ -204,11 +205,13 @@ class DefaultMainComponent(
         scope.launch {
             try {
                 // Check connection
+                /*
                 if (!webSocketManager.isConnected()) {
                     Log.e(tag, "WebSocket not connected")
                     transcriptionRepository.updateTranscription(id, state = "ERROR")
                     return@launch
                 }
+                */
 
                 // Update state to TRANSCRIBING
                 transcriptionRepository.updateTranscription(id, state = "TRANSCRIBING")
@@ -230,19 +233,23 @@ class DefaultMainComponent(
                 val backendConfig = appConfig.getBackendConfig().first()
 
                 // Transcribe with automatic WebSocket connection
+                /*
                 val result = webSocketManager.transcribeFile(
                     audioBytes = audioOnly,
                     host = backendConfig.host,
                     port = backendConfig.port
                 )
+                */
 
                 // Update transcription with result
+                /*
                 if (result != null) {
                     transcriptionRepository.updateTranscription(id, text = result, state = "SUCCESS")
                     Log.d(tag, "Transcription $id updated with: $result")
                 } else {
                     transcriptionRepository.updateTranscription(id, state = "ERROR")
                 }
+                */
 
             } catch (e: Exception) {
                 Log.e(tag, "Transcription failed for $id", e)

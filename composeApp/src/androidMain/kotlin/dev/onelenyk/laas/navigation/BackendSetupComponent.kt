@@ -2,70 +2,74 @@ package dev.onelenyk.laas.navigation
 
 import androidx.compose.runtime.*
 import dev.onelenyk.laas.ui.screens.*
-import dev.onelenyk.laas.audio.reco.*
-import dev.onelenyk.laas.audio.websocket.messages.ConnectionState
 import io.ktor.client.HttpClient
 import android.content.Context
 
-/**
- * Component interface for Backend Setup screen
- * Provides state and actions for backend configuration and testing
- */
+// Connection status for backend testing
+enum class ConnectionStatus { Disconnected, Connected, Error }
+
+// Backend configuration
 data class BackendConfig(
     val host: String = "0.0.0.0",
     val port: Int = 8000,
     val useHttps: Boolean = false,
-    val transport: TransportType = TransportType.WEBSOCKET
+    val transport: String = "HTTP"
 )
 
-sealed class BackendTestResult {
-    object Idle : BackendTestResult()
-    object Testing : BackendTestResult()
-    data class Success(val message: String) : BackendTestResult()
-    data class Error(val message: String) : BackendTestResult()
-}
+// Session state
+enum class SessionState { None, Starting, Active, Finishing }
 
-data class WebSocketLogEntry(
-    val timestamp: Long = System.currentTimeMillis(),
-    val direction: LogDirection,
-    val message: String,
-    val details: String? = null
+// Consolidated state model
+data class BackendSetupState(
+    val connectionStatus: ConnectionStatus = ConnectionStatus.Disconnected,
+    val sessionState: SessionState = SessionState.None,
+    val logs: List<String> = emptyList(),
+    val isLoading: Boolean = false,
+    val host: String = "0.0.0.0",
+    val port: String = "8000",
+    val currentSessionId: String? = null,
+    val isConfigValid: Boolean = false,
+    val canTestHealth: Boolean = false,
+    val canStartSession: Boolean = false,
+    val canFinishSession: Boolean = false,
+    val canEnqueueSTTJob: Boolean = false,
+    val canGetSTTResult: Boolean = false,
+    val currentSttJobId: String? = null,
+    val isRecording: Boolean = false,
+    val canRecordAudio: Boolean = false,
+    val recordedAudioBytes: ByteArray? = null,
+    val isPlayingAudio: Boolean = false,
+    val canPlayAudio: Boolean = false,
+    val baseUrl: String = "http://0.0.0.0:8000"
 )
-
-enum class LogDirection {
-    SENT, RECEIVED, INFO, ERROR
-}
 
 @Stable
 interface BackendSetupComponent {
-    val configState: androidx.compose.runtime.State<BackendConfig>
-    val testResultState: androidx.compose.runtime.State<BackendTestResult>
-    val connectionState: androidx.compose.runtime.State<ConnectionState>
-    val logs: androidx.compose.runtime.State<List<WebSocketLogEntry>>
+    // Consolidated state
+    val state: androidx.compose.runtime.State<BackendSetupState>
 
+    // Actions
     fun updateHost(host: String)
     fun updatePort(port: String)
-    fun updateUseHttps(useHttps: Boolean)
-    fun updateTransport(transport: TransportType)
 
-    fun connect()
-    fun disconnect()
-    fun testHttpHealth()
-    fun testWebSocketConnection()
-    fun testWebSocketSTT()
-    fun testAudioFile()
-    fun testIntegration()
-
-    fun openQrScanner()
-    fun handleQRScanResult(qrData: String)
+    fun testHealth()
+    fun startSession()
+    fun finishSession()
+    fun startAudioRecording()
+    fun stopAudioRecording()
+    fun enqueueSTTJob()
+    fun enqueueRecordedAudio()
+    fun playRecordedAudio()
+    fun getSTTResult()
     fun clearLogs()
 
+    // QR handling
+    fun handleQRScanResult(qrData: String)
+
+    // Navigation
     fun goBack()
 }
 
-/**
- * Factory for creating BackendSetupComponent
- */
 object BackendSetupComponentFactory {
     fun create(httpClient: HttpClient, context: Context): BackendSetupComponent {
         return DefaultBackendSetupComponent(httpClient, context)

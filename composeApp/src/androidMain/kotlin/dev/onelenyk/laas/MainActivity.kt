@@ -6,7 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.arkivanov.decompose.defaultComponentContext
-import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
+// import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager // Removed as WebSocket deprecated
 import dev.onelenyk.laas.navigation.RootComponent
 import dev.onelenyk.laas.ui.RootContainer
 import kotlinx.coroutines.GlobalScope
@@ -16,7 +16,7 @@ import org.koin.android.ext.android.inject
 class MainActivity : ComponentActivity() {
 
     private val tag = "MainActivity"
-    private val webSocketManager: WebSocketAudioManager by inject()
+    // private val webSocketManager: WebSocketAudioManager by inject() // Removed as WebSocket deprecated
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
         GlobalScope.launch {
             try {
                 Log.d(tag, "Disconnecting WebSocket")
-                webSocketManager.disconnect()
+                // webSocketManager.disconnect() // Removed as WebSocket deprecated
             } catch (e: Exception) {
                 Log.e(tag, "Error disconnecting WebSocket", e)
             }

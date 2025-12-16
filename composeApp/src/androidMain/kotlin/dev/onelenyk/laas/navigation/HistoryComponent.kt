@@ -4,7 +4,7 @@ import android.util.Log
 import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.decompose.value.Value
 import com.arkivanov.decompose.value.MutableValue
-import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
+// import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager // Removed as WebSocket deprecated
 import dev.onelenyk.laas.data.config.AppConfig
 import dev.onelenyk.laas.data.config.getBackendConfig
 import dev.onelenyk.laas.data.database.Transcription
@@ -34,7 +34,7 @@ class DefaultHistoryComponent(
     private val appConfig: AppConfig by inject()
 
     private val repository: TranscriptionRepository by inject()
-    private val webSocketManager: WebSocketAudioManager by inject()
+    // private val webSocketManager: WebSocketAudioManager by inject() // Removed as WebSocket deprecated
     private val componentScope = CoroutineScope(Dispatchers.Main)
 
     override val transcriptions = MutableValue(emptyList<Transcription>())
@@ -58,11 +58,13 @@ class DefaultHistoryComponent(
         componentScope.launch {
             try {
                 // Check connection
+                /*
                 if (!webSocketManager.isConnected()) {
                     Log.e(tag, "WebSocket not connected")
                     repository.updateTranscription(id, state = "ERROR")
                     return@launch
                 }
+                */
 
                 // Update state to TRANSCRIBING
                 repository.updateTranscription(id, state = "TRANSCRIBING")
@@ -84,19 +86,23 @@ class DefaultHistoryComponent(
                 val backendConfig = appConfig.getBackendConfig().first()
 
                 // Transcribe with automatic WebSocket connection
+                /*
                 val result = webSocketManager.transcribeFile(
                     audioBytes = audioOnly,
                     host = backendConfig.host,
                     port = backendConfig.port
                 )
+                */
 
                 // Update transcription with result
+                /*
                 if (result != null) {
                     repository.updateTranscription(id, text = result, state = "SUCCESS")
                     Log.d(tag, "Transcription $id updated with: $result")
                 } else {
                     repository.updateTranscription(id, state = "ERROR")
                 }
+                */
 
             } catch (e: Exception) {
                 Log.e(tag, "Transcription failed for $id", e)

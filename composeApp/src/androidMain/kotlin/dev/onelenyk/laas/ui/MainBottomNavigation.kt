@@ -18,7 +18,6 @@ import dev.onelenyk.laas.navigation.RootComponent
 import dev.onelenyk.laas.ui.screens.HistoryScreen
 import dev.onelenyk.laas.ui.screens.MainScreen
 import dev.onelenyk.laas.ui.screens.SettingsScreen
-import dev.onelenyk.laas.ui.screens.STTScreen
 import dev.onelenyk.laas.ui.screens.VoskModelSetupScreen
 import dev.onelenyk.laas.ui.screens.BackendSetupScreen
 import androidx.compose.runtime.collectAsState
@@ -41,6 +40,7 @@ fun MainBottomNavigation(component: RootComponent) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(paddingValues)
                 .padding(bottom = 60.dp)
         ) {
             // Only show the main tab content, other screens will be pushed on top
@@ -62,11 +62,26 @@ fun MainBottomNavigation(component: RootComponent) {
                 }
                 
                 is RootComponent.Child.BackendSetup -> {
+                    val backendComponent = child.component
                     BackendSetupScreen(
-                        component = child.component,
-                        onQrScanner = child.component::openQrScanner,
-                        onQrResult = child.component::handleQRScanResult,
-                        onBack = child.component::goBack
+                        // Consolidated state (hoisted from component)
+                        state = backendComponent.state.value,
+
+                        // Callbacks (MVI-style actions)
+                        onHostChange = backendComponent::updateHost,
+                        onPortChange = backendComponent::updatePort,
+                        onTestHealth = backendComponent::testHealth,
+                        onStartSession = backendComponent::startSession,
+                        onFinishSession = backendComponent::finishSession,
+                        onStartAudioRecording = backendComponent::startAudioRecording,
+                        onStopAudioRecording = backendComponent::stopAudioRecording,
+                        onEnqueueRecordedAudio = backendComponent::enqueueRecordedAudio,
+                        onPlayRecordedAudio = backendComponent::playRecordedAudio,
+                        onEnqueueSTTJob = backendComponent::enqueueSTTJob,
+                        onGetSTTResult = backendComponent::getSTTResult,
+                        onClearLogs = backendComponent::clearLogs,
+                        onQrResult = backendComponent::handleQRScanResult,
+                        onBack = backendComponent::goBack
                     )
                 }
             }

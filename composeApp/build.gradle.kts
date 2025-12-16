@@ -14,6 +14,8 @@ plugins {
     id("androidx.room") version "2.6.1" apply false
 }
 
+val ktor_version = "2.3.11"
+
 kotlin {
     androidTarget {
         @OptIn(ExperimentalKotlinGradlePluginApi::class)
@@ -57,8 +59,8 @@ implementation("com.github.gkonovalov.android-vad:webrtc:2.0.10")
             implementation(libs.ktor.client.contentNegotiation)
             implementation(libs.ktor.client.websockets)
             implementation(libs.ktor.serialization.kotlinx.json)
-            implementation(libs.ktor.client.websockets)
-            implementation(libs.ktor.serialization.kotlinx.json)
+            implementation("io.ktor:ktor-client-logging:$ktor_version")  // HTTP logging
+            implementation("io.ktor:ktor-client-core:$ktor_version")     // Timeout/retry plugins
             
             // QRCode
             implementation("androidx.camera:camera-camera2:1.4.0")
@@ -69,6 +71,12 @@ implementation("com.github.gkonovalov.android-vad:webrtc:2.0.10")
             
             // DataStore
             implementation("androidx.datastore:datastore-preferences:1.1.1")
+            
+            // SLF4J for Ktor logging
+            implementation("org.slf4j:slf4j-android:1.7.36")
+            
+            // Napier for custom logging
+            implementation("io.github.aakira:napier:2.6.1")
         }
         commonMain.dependencies {
             implementation(compose.runtime)

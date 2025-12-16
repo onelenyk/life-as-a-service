@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import dev.onelenyk.laas.audio.reco.VoskRecognizer
 import dev.onelenyk.laas.data.model.ModelDownloader
 import dev.onelenyk.laas.data.model.ModelManager
 import kotlinx.coroutines.launch
@@ -14,7 +13,7 @@ import java.io.File
 class ModelManagementViewModel(
     private val modelManager: ModelManager,
     private val modelDownloader: ModelDownloader,
-    private val voskRecognizer: VoskRecognizer
+    // private val voskRecognizer: VoskRecognizer // Removed as Vosk is deprecated
 ) : ViewModel() {
 
     var modelUrl by mutableStateOf("")
@@ -68,19 +67,21 @@ class ModelManagementViewModel(
     fun loadModel(path: String?) {
         if (path == null) {
             // Logic to re-initialize with asset model
-            voskRecognizer.loadModelFromPath(null, onSuccess = {
-                currentModelPath = "uk-model-sm"
-                downloadStatus = "Loaded default asset model"
-            }, onError = {
-                downloadStatus = "Failed to load default asset model: ${it.localizedMessage}"
-            })
+            // voskRecognizer.loadModelFromPath(null, onSuccess = {
+            //     currentModelPath = "uk-model-sm"
+            //     downloadStatus = "Loaded default asset model"
+            // }, onError = {
+            //     downloadStatus = "Failed to load default asset model: ${it.localizedMessage}"
+            // })
+            downloadStatus = "Model loading disabled (Vosk deprecated)"
         } else {
-            voskRecognizer.loadModelFromPath(path, onSuccess = {
-                currentModelPath = path
-                downloadStatus = "Loaded model from: ${path}"
-            }, onError = {
-                downloadStatus = "Failed to load model from path: ${it.localizedMessage}"
-            })
+            // voskRecognizer.loadModelFromPath(path, onSuccess = {
+            //     currentModelPath = path
+            //     downloadStatus = "Loaded model from: ${path}"
+            // }, onError = {
+            //     downloadStatus = "Failed to load model from path: ${it.localizedMessage}"
+            // })
+            downloadStatus = "Model loading disabled (Vosk deprecated)"
         }
     }
 

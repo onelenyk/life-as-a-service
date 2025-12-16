@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>LAAS Dashboard</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #121212;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+        }
+        .card {
+            background-color: #1e1e1e;
+            border-radius: 12px;
+            padding: 32px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            text-align: center;
+            max-width: 400px;
+            width: 90%;
+        }
+        h1 { margin-top: 0; color: #4caf50; }
+        .status-badge {
+            background-color: #2e7d32;
+            color: white;
+            padding: 4px 12px;
+            border-radius: 16px;
+            font-size: 0.9em;
+            display: inline-block;
+            margin-bottom: 20px;
+        }
+        #qrcode {
+            background-color: white;
+            padding: 16px;
+            border-radius: 8px;
+            margin: 20px auto;
+            width: fit-content;
+        }
+        .info { color: #b0b0b0; margin: 8px 0; }
+        code {
+            background-color: #333;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-family: monospace;
+            color: #81c784;
+        }
+        .btn {
+            background-color: #4caf50;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-top: 20px;
+            text-decoration: none;
+            display: inline-block;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>LAAS Server</h1>
+        <div class="status-badge">{{status}}</div>
+
+        <div id="qrcode"></div>
+
+        <div class="info">Scan to connect</div>
+        <div class="info">Host: <code>{{host_str}}</code></div>
+
+        <div class="queue-section" style="margin-top: 30px; text-align: left;">
+            <h3>Queue Status</h3>
+            <div id="queue-info" style="margin-bottom: 20px;">
+                Loading queue data...
+            </div>
+            <div id="queue-jobs">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <thead>
+                        <tr style="background-color: #333; color: #fff;">
+                            <th style="padding: 8px; text-align: left; border: 1px solid #555;">Job ID</th>
+                            <th style="padding: 8px; text-align: left; border: 1px solid #555;">Audio ID</th>
+                            <th style="padding: 8px; text-align: left; border: 1px solid #555;">Status</th>
+                            <th style="padding: 8px; text-align: left; border: 1px solid #555;">Created</th>
+                            <th style="padding: 8px; text-align: left; border: 1px solid #555;">Duration</th>
+                        </tr>
+                    </thead>
+                    <tbody id="queue-table-body">
+                        <tr>
+                            <td colspan="5" style="padding: 8px; text-align: center; color: #888;">Loading jobs...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <details style="margin-top: 20px; text-align: left; color: #888;">
+            <summary>Debug Info</summary>
+            <pre>{{debug_info}}</pre>
+        </details>
+    </div>
+
+    <script>
+        new QRCode(document.getElementById("qrcode"), {
+            text: "{{ws_url}}",
+            width: 200,
+            height: 200,
+            colorDark : "#000000",
+            colorLight : "#ffffff",
+            correctLevel : QRCode.CorrectLevel.H
+        });
+    </script>
+
+    <script>
+        async function loadQueueData() {
+            try {
+                const response = await fetch('/queue');
+                const data = await response.json();
+
+                // Update queue info
+                document.getElementById('queue-info').innerHTML =
+                    '<strong>Queue Length:</strong> ' + data.queue_length + ' jobs';
+
+                // Update table
+                const tbody = document.getElementById('queue-table-body');
+                if (data.jobs.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="5" style="padding: 8px; text-align: center; color: #888;">No jobs in queue</td></tr>';
+                } else {
+                    tbody.innerHTML = data.jobs.map(job => {
+                        const created = new Date(job.created_at).toLocaleString();
+                        let duration = 'N/A';
+                        if (job.finished_at && job.started_at) {
+                            const start = new Date(job.started_at);
+                            const end = new Date(job.finished_at);
+                            const ms = end - start;
+                            duration = (ms / 1000).toFixed(1) + 's';
+                        }
+
+                        let statusColor = '#888';
+                        if (job.status === 'DONE') statusColor = '#4caf50';
+                        else if (job.status === 'PROCESSING') statusColor = '#ff9800';
+                        else if (job.status === 'ERROR') statusColor = '#f44336';
+
+                        return '<tr><td style="padding: 8px; border: 1px solid #555;">' + job.job_id + '</td><td style="padding: 8px; border: 1px solid #555;">' + job.audio_id + '</td><td style="padding: 8px; border: 1px solid #555; color: ' + statusColor + ';">' + job.status + '</td><td style="padding: 8px; border: 1px solid #555;">' + created + '</td><td style="padding: 8px; border: 1px solid #555;">' + duration + '</td></tr>';
+                    }).join('');
+                }
+            } catch (error) {
+                document.getElementById('queue-info').innerHTML = '<span style="color: #f44336;">Failed to load queue data</span>';
+                console.error('Error loading queue data:', error);
+            }
+        }
+
+        // Load queue data on page load
+        loadQueueData();
+
+        // Refresh queue data every 5 seconds
+        setInterval(loadQueueData, 5000);
+    </script>
+</body>
+</html>

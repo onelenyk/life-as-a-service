@@ -4,13 +4,16 @@ import json
 import asyncio
 import io
 import logging
+import subprocess
+import tempfile
 import numpy as np
 import wave
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, Dict, Any, AsyncGenerator, Tuple
+from typing import Dict, Any, Optional, Tuple, AsyncGenerator
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, File, UploadFile, Form, HTTPException, Request
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, HTMLResponse
 from faster_whisper import WhisperModel
@@ -25,10 +28,19 @@ from .logger import logger, RequestLogger, setup_logger
 
 class Config:
     """Application configuration"""
-    WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
+    WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
     WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "cpu")
     WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
     TRANSCRIPTION_INTERVAL_BYTES = 32000 # ~1 second of 16kHz 16-bit mono audio
+
+
+# Global settings
+settings: Dict[str, Any] = {
+    "model": Config.WHISPER_MODEL,
+    "language": "uk",
+    "device": Config.WHISPER_DEVICE,
+    "compute_type": Config.WHISPER_COMPUTE_TYPE
+}
 
 
 # ============================================================================
@@ -48,10 +60,303 @@ status_details: Dict[str, Any] = {}
 # Whisper model (loaded on startup)
 model: Optional[WhisperModel] = None
 
+# Job TTL in seconds (10 minutes)
+JOB_TTL_SECONDS = 600
+
+
+# ============================================================================
+# AUDIO PROCESSING QUEUE
+# ============================================================================
+
+@dataclass
+class AudioJob:
+    job_id: str
+    session_id: str
+    audio_id: str
+    language: str
+    audio_data: bytes
+    audio_filename: Optional[str] = None
+    audio_content_type: Optional[str] = None
+    created_at: datetime
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    status: str = "PENDING"  # PENDING / PROCESSING / DONE / ERROR
+    error: Optional[str] = None
+    result: Optional[dict] = None
+    done_event: asyncio.Event = None
+
+    def __post_init__(self):
+        if self.done_event is None:
+            self.done_event = asyncio.Event()
+
+
+@dataclass
+class Session:
+    session_id: str
+    status: str = "ACTIVE"
+    created_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+
+    def __post_init__(self):
+        if self.created_at is None:
+            self.created_at = datetime.now()
+
+
+# Global queue and job map
+job_queue: asyncio.Queue[AudioJob] = asyncio.Queue()
+jobs_by_id: Dict[str, AudioJob] = {}
+sessions_by_id: Dict[str, Session] = {}
+
+
+async def audio_worker():
+    """Background worker to process audio jobs sequentially."""
+    logger.info("Audio worker started - waiting for jobs")
+    while True:
+        logger.debug("Audio worker waiting for job from queue")
+        job = await job_queue.get()
+        logger.info(f"Audio worker received job {job.job_id} for processing")
+        job.status = "PROCESSING"
+        job.started_at = datetime.now()
+        try:
+            logger.info(f"Starting processing for job {job.job_id}")
+            await process_job(job)
+            job.status = "DONE"
+            job.done_event.set()
+            logger.info(f"Successfully completed job {job.job_id}")
+        except Exception as e:
+            job.status = "ERROR"
+            job.error = str(e)
+            job.done_event.set()
+            logger.error(f"Failed to process job {job.job_id}: {e}")
+
+        finally:
+            job.finished_at = datetime.now()
+            job_queue.task_done()
+            logger.debug(f"Job {job.job_id} processing finished")
+
+
+async def process_job(job: AudioJob):
+    """Process a single audio job by transcribing it."""
+    logger.info(f"Processing job {job.job_id} - calling transcribe_bytes")
+    job.result = await transcribe_bytes(
+        audio_data=job.audio_data,
+        language=job.language,
+        filename=job.audio_filename,
+        content_type=job.audio_content_type,
+    )
+    logger.info(f"Job {job.job_id} transcription completed")
+
+
+def _is_wav_bytes(data: bytes) -> bool:
+    return len(data) >= 12 and data[0:4] == b"RIFF" and data[8:12] == b"WAVE"
+
+
+def _ffmpeg_decode_to_pcm_s16le_16k_mono(audio_data: bytes, filename: Optional[str]) -> bytes:
+    suffix = ""
+    if filename and "." in filename:
+        suffix = os.path.splitext(filename)[1]
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp.write(audio_data)
+            tmp.flush()
+            tmp_path = tmp.name
+
+        proc = subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                tmp_path,
+                "-f",
+                "s16le",
+                "-acodec",
+                "pcm_s16le",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "pipe:1",
+            ],
+            capture_output=True,
+            check=False,
+        )
+
+        if proc.returncode != 0:
+            stderr = (proc.stderr or b"").decode("utf-8", errors="replace")
+            raise ValueError(f"ffmpeg decode failed (code={proc.returncode}): {stderr.strip()}")
+
+        return proc.stdout
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _decode_audio_to_pcm_s16le_16k_mono(
+    audio_data: bytes,
+    filename: Optional[str],
+    content_type: Optional[str],
+) -> bytes:
+    if _is_wav_bytes(audio_data):
+        try:
+            with wave.open(io.BytesIO(audio_data), "rb") as wf:
+                channels = wf.getnchannels()
+                sample_rate = wf.getframerate()
+                sample_width = wf.getsampwidth()
+                comp_type = wf.getcomptype()
+                frames = wf.readframes(wf.getnframes())
+
+            if comp_type == "NONE" and sample_width == 2 and channels == 1 and sample_rate == 16000:
+                return frames
+
+            return _ffmpeg_decode_to_pcm_s16le_16k_mono(audio_data, filename)
+        except wave.Error:
+            return _ffmpeg_decode_to_pcm_s16le_16k_mono(audio_data, filename)
+
+    if content_type in {"audio/pcm", "audio/x-pcm", "application/octet-stream"} and len(audio_data) % 2 == 0:
+        return audio_data
+
+    return _ffmpeg_decode_to_pcm_s16le_16k_mono(audio_data, filename)
+
+
+async def transcribe_bytes(audio_data: bytes, language: str, filename: Optional[str] = None, content_type: Optional[str] = None) -> dict:
+    """Perform transcription and return result dict"""
+    logger.info(f"Starting transcription for {len(audio_data)} bytes of audio in language {language}")
+
+    # Validate audio data
+    if len(audio_data) == 0:
+        raise ValueError("Audio data is empty")
+
+    if len(audio_data) < 100:  # Minimum reasonable audio size
+        raise ValueError(f"Audio data too small: {len(audio_data)} bytes")
+
+    # Check if buffer size is compatible with int16 (2 bytes per sample)
+    if len(audio_data) % 2 != 0:
+        logger.warning(f"Audio buffer size {len(audio_data)} is not a multiple of 2, truncating to fit int16")
+        # Truncate to even size
+        audio_data = audio_data[:len(audio_data) - (len(audio_data) % 2)]
+        logger.info(f"Truncated audio to {len(audio_data)} bytes")
+
+    global model, current_status, status_details
+    if model is None:
+        current_status = ServiceStatus.LOADING_MODEL
+        logger.info(f"Status changed to: {current_status}")
+        try:
+            logger.info(f"Loading Whisper model: {Config.WHISPER_MODEL}")
+            logger.info(f"Device: {Config.WHISPER_DEVICE}")
+            logger.info(f"Compute type: {Config.WHISPER_COMPUTE_TYPE}")
+            start_time = datetime.now()
+            model = WhisperModel(
+                Config.WHISPER_MODEL,
+                device=Config.WHISPER_DEVICE,
+                compute_type=Config.WHISPER_COMPUTE_TYPE,
+            )
+            load_time = (datetime.now() - start_time).total_seconds()
+            logger.info(f"Model loaded in {load_time:.2f} seconds")
+
+
+            current_status = ServiceStatus.READY
+            status_details = {
+                "model": Config.WHISPER_MODEL,
+                "device": Config.WHISPER_DEVICE,
+                "compute_type": Config.WHISPER_COMPUTE_TYPE
+            }
+
+            logger.info("Whisper model loaded successfully")
+            logger.info(f"Service status: {current_status}")
+
+        except Exception as e:
+            current_status = ServiceStatus.ERROR
+            status_details = {"error": str(e)}
+            logger.error(f"Failed to load Whisper model: {e}")
+            logger.error(f"Service status: {current_status}")
+            raise
+
+    try:
+        decoded_pcm = _decode_audio_to_pcm_s16le_16k_mono(audio_data, filename=filename, content_type=content_type)
+        logger.info(f"Decoded audio to PCM: {len(decoded_pcm)} bytes")
+
+        logger.info("Converting audio data to numpy array")
+        if len(decoded_pcm) % 2 != 0:
+            decoded_pcm = decoded_pcm[: len(decoded_pcm) - 1]
+        audio_np = np.frombuffer(decoded_pcm, dtype=np.int16).flatten().astype(np.float32) / 32768.0
+        logger.info(f"Audio converted to numpy array with shape: {audio_np.shape}")
+
+        # Check if audio is long enough (minimum ~0.1 seconds at 16kHz)
+        min_samples = int(16000 * 0.1)  # 0.1 second minimum
+        if len(audio_np) < min_samples:
+            logger.warning(f"Audio too short: {len(audio_np)} samples, minimum {min_samples} samples")
+            # Pad with silence if too short
+            padding = np.zeros(min_samples - len(audio_np))
+            audio_np = np.concatenate([audio_np, padding])
+            logger.info(f"Padded audio to {len(audio_np)} samples")
+
+        # Check audio levels
+        rms = np.sqrt(np.mean(audio_np**2))
+        logger.info(f"Audio RMS level: {rms:.4f}")
+        if rms < 0.001:  # Very quiet audio
+            logger.warning(f"Audio RMS level {rms:.4f} is very low, transcription may fail")
+
+        logger.info("Starting Whisper transcription")
+        segments, info = model.transcribe(
+            audio_np,
+            language=None,  # Always auto-detect language
+            task="transcribe",
+            beam_size=5,  # Better quality for final
+            best_of=5
+        )
+        logger.info(f"Transcription completed - detected language: {info.language}")
+
+        # Extract the full text
+        full_text = " ".join([segment.text for segment in segments])
+        full_text = full_text.strip()  # Remove leading/trailing whitespace
+
+        logger.info(f"Transcription result: '{full_text[:100]}{'...' if len(full_text) > 100 else ''}'")
+
+        return {
+            "text": full_text,
+            "language": info.language,
+            "language_probability": info.language_probability,
+        }
+
+    except Exception as e:
+        logger.error(f"Transcription failed: {e}")
+        raise
+
+
+# Periodic cleanup of old jobs
+async def cleanup_old_jobs():
+    """Periodically remove old jobs to free memory"""
+    while True:
+        await asyncio.sleep(300)  # Run every 5 minutes
+        now = datetime.now()
+        to_remove = []
+        for job_id, job in jobs_by_id.items():
+            if job.finished_at and (now - job.finished_at).total_seconds() > JOB_TTL_SECONDS:
+                to_remove.append(job_id)
+        for job_id in to_remove:
+            del jobs_by_id[job_id]
+            logger.debug(f"Cleaned up old job: {job_id}")
+
 
 # Configure root logger
 root_logger = setup_logger("laas", logging.INFO)
 logger = setup_logger(__name__)
+
+# Ensure logs are immediately flushed (important for Docker)
+root_handlers = logging.getLogger().handlers
+if root_handlers:
+    root_handlers[0].stream.reconfigure(line_buffering=True)
+
+# Disable FastAPI default logging to avoid conflicts
+logging.getLogger("uvicorn").setLevel(logging.WARNING)
+logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+logging.getLogger("fastapi").setLevel(logging.WARNING)
 
 # Log unhandled exceptions
 def handle_exception(exc_type, exc_value, exc_traceback):
@@ -63,13 +368,13 @@ def handle_exception(exc_type, exc_value, exc_traceback):
 sys.excepthook = handle_exception
 
 
-
 # FastAPI app
 app = FastAPI(
     title="LAAS STT Backend", 
     version="0.1.0",
-    description="WebSocket-only Speech-to-Text API"
+    description="HTTP Speech-to-Text API"
 )
+
 
 # ============================================================================
 # MIDDLEWARE
@@ -122,6 +427,14 @@ async def load_model():
         logger.info("Whisper model loaded successfully")
         logger.info("Application startup completed")
         logger.info(f"Service status: {current_status}")
+
+        # Start the audio processing worker
+        asyncio.create_task(audio_worker())
+        logger.info("Audio processing worker started")
+        
+        # Start job cleanup task
+        asyncio.create_task(cleanup_old_jobs())
+        logger.info("Job cleanup task started")
         
     except Exception as e:
         current_status = ServiceStatus.ERROR
@@ -145,424 +458,236 @@ async def health_check():
             "device": Config.WHISPER_DEVICE,
             "compute_type": Config.WHISPER_COMPUTE_TYPE,
         },
-        "websocket_only": True,
         "model_loaded": model is not None,
-        "streaming_enabled": True
     }
-    
-    logger.debug(f"Health check: {status}")
+    logger.info(f"Health check requested - Status: {current_status}, Model loaded: {model is not None}")
     return status
 
 
-@app.get("/dashboard", response_class=HTMLResponse)
+@app.get("/dashboard")
 async def dashboard():
     """Serve the status dashboard with QR Code"""
     try:
         ip_address = get_ip_address()
         port = 8000
-        ws_url = f"ws://{ip_address}:{port}/ws/stt"
         host_str = f"{ip_address}:{port}"
-        
-        html_content = f"""
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <title>LAAS Dashboard</title>
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-            <style>
-                body {{
-                    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-                    background-color: #121212;
-                    color: #ffffff;
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    justify-content: center;
-                    height: 100vh;
-                    margin: 0;
-                }}
-                .card {{
-                    background-color: #1e1e1e;
-                    border-radius: 12px;
-                    padding: 32px;
-                    box-shadow: 0 4px 6px rgba(0,0,0,0.3);
-                    text-align: center;
-                    max-width: 400px;
-                    width: 90%;
-                }}
-                h1 {{ margin-top: 0; color: #4caf50; }}
-                .status-badge {{
-                    background-color: #2e7d32;
-                    color: white;
-                    padding: 4px 12px;
-                    border-radius: 16px;
-                    font-size: 0.9em;
-                    display: inline-block;
-                    margin-bottom: 20px;
-                }}
-                #qrcode {{
-                    background-color: white;
-                    padding: 16px;
-                    border-radius: 8px;
-                    margin: 20px auto;
-                    width: fit-content;
-                }}
-                .info {{ color: #b0b0b0; margin: 8px 0; }}
-                code {{
-                    background-color: #333;
-                    padding: 4px 8px;
-                    border-radius: 4px;
-                    font-family: monospace;
-                    color: #81c784;
-                }}
-                .btn {{
-                    background-color: #4caf50;
-                    color: white;
-                    border: none;
-                    padding: 10px 20px;
-                    border-radius: 4px;
-                    cursor: pointer;
-                    margin-top: 20px;
-                    text-decoration: none;
-                    display: inline-block;
-                }}
-            </style>
-        </head>
-        <body>
-            <div class="card">
-                <h1>LAAS Server</h1>
-                <div class="status-badge">{current_status}</div>
-                
-                <div id="qrcode"></div>
-                
-                <div class="info">Scan to connect</div>
-                <div class="info">Host: <code>{host_str}</code></div>
-                
-                <details style="margin-top: 20px; text-align: left; color: #888;">
-                    <summary>Debug Info</summary>
-                    <pre>{json.dumps(status_details, indent=2)}</pre>
-                </details>
-            </div>
 
-            <script>
-                new QRCode(document.getElementById("qrcode"), {{
-                    text: "{ip_address}:{port}",
-                    width: 200,
-                    height: 200,
-                    colorDark : "#000000",
-                    colorLight : "#ffffff",
-                    correctLevel : QRCode.CorrectLevel.H
-                }});
-            </script>
-        </body>
-        </html>
-        """
-        return html_content
+        # Read template file
+        template_path = os.path.join(os.path.dirname(__file__), "templates", "dashboard.html")
+        with open(template_path, "r", encoding="utf-8") as f:
+            html_content = f.read()
+
+        # Replace placeholders
+        html_content = html_content.replace("{{status}}", current_status)
+        html_content = html_content.replace("{{host_str}}", host_str)
+        html_content = html_content.replace("{{ws_url}}", f"http://{host_str}")
+        html_content = html_content.replace("{{debug_info}}", json.dumps(status_details, indent=2))
+
+        return HTMLResponse(content=html_content)
     except Exception as e:
         return f"<html><body><h1>Error</h1><p>{str(e)}</p></body></html>"
+
+
+@app.get("/queue")
+async def get_queue_state():
+    """Get the current state of the audio processing queue."""
+    items = []
+    for job in jobs_by_id.values():
+        items.append({
+            "job_id": job.job_id,
+            "session_id": job.session_id,
+            "audio_id": job.audio_id,
+            "status": job.status,
+            "created_at": job.created_at.isoformat(),
+            "started_at": job.started_at.isoformat() if job.started_at else None,
+            "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+            "error": job.error,
+        })
+    return {
+        "queue_length": job_queue.qsize(),
+        "jobs": items,
+    }
+
+
+@app.post("/stt/jobs")
+async def create_stt_job(
+    audio: UploadFile = File(...),
+    language: str = Form("uk"),
+    segment_id: str = Form(...),
+    session_id: str = Form(...),
+    start_ms: int = Form(0),
+):
+    """Enqueue a new STT transcription job."""
+    try:
+        # Read audio data
+        audio_data = await audio.read()
+        
+        # Generate IDs
+        job_id = str(uuid.uuid4())
+        audio_id = str(uuid.uuid4())
+        
+        # Create job
+        job = AudioJob(
+            job_id=job_id,
+            session_id=session_id,
+            audio_id=audio_id,
+            language=language,
+            audio_data=audio_data,
+            audio_filename=audio.filename,
+            audio_content_type=audio.content_type,
+            created_at=datetime.now(),
+        )
+        
+        # Add to queue and map
+        jobs_by_id[job_id] = job
+        await job_queue.put(job)
+        
+        logger.info(f"Enqueued STT job {job_id} for {len(audio_data)} bytes of audio")
+        
+        return JSONResponse(status_code=202, content={
+            "job_id": job_id,
+            "status": "PENDING",
+            "message": "Job enqueued successfully",
+        })
+        
+    except Exception as e:
+        logger.error(f"Failed to create STT job: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to enqueue job: {str(e)}")
+
+
+@app.get("/stt/jobs/{job_id}")
+async def get_stt_job_status(job_id: str):
+    """Get the status and result of a transcription job."""
+    job = jobs_by_id.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    response = {
+        "job_id": job.job_id,
+        "status": job.status,
+        "created_at": job.created_at.isoformat(),
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+    }
+    
+    if job.error:
+        response["error"] = job.error
+    
+    if job.result:
+        response["result"] = job.result
+    
+    return response
+
+
+@app.get("/stt/jobs/{job_id}/wait")
+async def wait_for_stt_job(job_id: str, timeout_s: int = Query(25, le=60)):
+    """Wait for a transcription job to complete (long-poll)."""
+    job = jobs_by_id.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    try:
+        await asyncio.wait_for(job.done_event.wait(), timeout=timeout_s)
+    except asyncio.TimeoutError:
+        # Return current status if not done
+        pass
+    
+    # Return the same as get_stt_job_status
+    response = {
+        "job_id": job.job_id,
+        "status": job.status,
+        "created_at": job.created_at.isoformat(),
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+    }
+    
+    if job.error:
+        response["error"] = job.error
+    
+    if job.result:
+        response["result"] = job.result
+    
+    return response
+
+
+@app.post("/test/process/{job_id}")
+async def test_process_job(job_id: str):
+    """Test endpoint to process a job synchronously."""
+    job = jobs_by_id.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    try:
+        await process_job(job)
+        job.status = "DONE"
+        job.done_event.set()
+        logger.info(f"Test processed job {job_id}")
+    except Exception as e:
+        job.status = "ERROR"
+        job.error = str(e)
+        job.done_event.set()
+        logger.error(f"Test process failed for job {job_id}: {e}")
+    
+    return {"status": "processed"}
+
+
+@app.post("/sessions/start")
+async def start_session():
+    """Start a new session."""
+    session_id = str(uuid.uuid4())
+    session = Session(session_id=session_id)
+    sessions_by_id[session_id] = session
+    logger.info(f"Started session {session_id}")
+    return {"session_id": session_id, "status": "ACTIVE"}
+
+
+@app.post("/sessions/{session_id}/finish")
+async def finish_session(session_id: str):
+    """Finish a session."""
+    if session_id not in sessions_by_id:
+        logger.warning(f"Attempted to finish non-existent session {session_id}")
+        raise HTTPException(status_code=404, detail="Session not found")
+    session = sessions_by_id[session_id]
+    session.status = "FINISHED"
+    session.finished_at = datetime.now()
+    logger.info(f"Finished session {session_id}")
+    return {"session_id": session_id, "status": "FINISHED"}
+
+
+@app.get("/sessions/{session_id}")
+async def get_session(session_id: str):
+    """Get session status."""
+    if session_id not in sessions_by_id:
+        logger.warning(f"Attempted to get non-existent session {session_id}")
+        raise HTTPException(status_code=404, detail="Session not found")
+    session = sessions_by_id[session_id]
+    logger.debug(f"Retrieved session {session_id} status: {session.status}")
+    return {"session_id": session.session_id, "status": session.status, "created_at": session.created_at.isoformat() if session.created_at else None, "finished_at": session.finished_at.isoformat() if session.finished_at else None}
+
+
+@app.post("/sessions/{session_id}/ping")
+async def ping_session(session_id: str):
+    """Ping a session."""
+    if session_id not in sessions_by_id:
+        logger.warning(f"Ping for non-existent session {session_id}")
+        raise HTTPException(status_code=404, detail="Session not found")
+    logger.debug(f"Ping received for session {session_id}")
+    return {"pong": True, "session_id": session_id}
+
+
+@app.post("/settings")
+async def set_settings(request: Request):
+    """Set global settings."""
+    data = await request.json()
+    settings.update(data)
+    logger.info(f"Settings updated: {settings}")
+    return {"status": "updated", "settings": settings}
 
 
 @app.on_event("shutdown")
 async def shutdown():
     """Cleanup on shutdown"""
     logger.info("Application shutdown complete")
-
-
-# ============================================================================
-# WEBSOCKET HANDLERS
-# ============================================================================
-
-async def process_transcription_request(websocket: WebSocket, metadata: Dict[str, Any], session_id: str):
-    """Process the streaming transcription request"""
-    language = metadata.get("language", "uk")
-
-    # Buffer for accumulating audio
-    audio_buffer = io.BytesIO()
-    last_transcribed_size = 0
-    total_received = 0
-    current_audio_id = None
-
-    try:
-        async for (audio_id, chunk) in receive_audio_chunks(websocket):
-            if not chunk:
-                continue
-
-            # Update current audio_id if provided
-            if audio_id:
-                current_audio_id = audio_id
-
-            audio_buffer.write(chunk)
-            total_received += len(chunk)
-
-            # Check if we should transcribe partial
-            current_size = audio_buffer.tell()
-            if current_size - last_transcribed_size > Config.TRANSCRIPTION_INTERVAL_BYTES:
-                # Transcribe accumulated audio
-                await transcribe_partial(websocket, audio_buffer.getvalue(), language, session_id, current_audio_id)
-                last_transcribed_size = current_size
-
-        # Final transcription at the end
-        final_audio = audio_buffer.getvalue()
-        if len(final_audio) > 0:
-            await transcribe_final(websocket, final_audio, language, session_id, current_audio_id)
-
-    except Exception as e:
-        logger.error(f"[WS {session_id}] Streaming error: {e}")
-        await websocket.send_json({
-            "type": "error",
-            "session_id": session_id,
-            "audio_id": current_audio_id,
-            "error": str(e)
-        })
-
-
-@app.websocket("/ws/stt")
-async def websocket_stt(websocket: WebSocket):
-    """Enhanced WebSocket endpoint for real-time speech-to-text"""
-    session_id = str(uuid.uuid4())[:8]
-    logger.info(f"[WS {session_id}] New WebSocket connection from {websocket.client}")
-    
-    try:
-        await websocket.accept()
-        logger.debug(f"[WS {session_id}] WebSocket connection accepted")
-        
-        # Step 1: Receive and validate metadata
-        metadata = await receive_metadata(websocket, session_id)
-        if not metadata:
-            logger.warning(f"[WS {session_id}] No metadata received, closing connection")
-            return
-            
-        logger.info(f"[WS {session_id}] Starting transcription for language: {metadata.get('language')}")
-        
-        # Step 2: Process the streaming request
-        await process_transcription_request(websocket, metadata, session_id)
-        
-        logger.info(f"[WS {session_id}] Transcription completed successfully")
-        
-    except WebSocketDisconnect as e:
-        logger.info(f"[WS {session_id}] Client disconnected: {e}")
-    except Exception as e:
-        error_msg = f"Error in WebSocket connection: {str(e)}"
-        logger.error(f"[WS {session_id}] {error_msg}", exc_info=True)
-        try:
-            await websocket.send_json({
-                "type": "error",
-                "session_id": session_id,
-                "error": error_msg
-            })
-        except:
-            logger.warning(f"[WS {session_id}] Failed to send error message to client")
-
-
-# ============================================================================
-# WEBSOCKET HELPER FUNCTIONS
-# ============================================================================
-
-async def receive_metadata(websocket: WebSocket, session_id: str) -> Optional[Dict[str, Any]]:
-    """Receive and parse metadata from client"""
-    try:
-        logger.debug(f"[WS {session_id}] Waiting for metadata...")
-        
-        # First message must be a JSON object with metadata
-        data = await websocket.receive_text()
-        logger.debug(f"[WS {session_id}] Received metadata: {data}")
-        
-        try:
-            metadata = json.loads(data)
-            if not isinstance(metadata, dict):
-                error_msg = "Metadata must be a JSON object"
-                logger.warning(f"[WS {session_id}] {error_msg}")
-                await websocket.send_json({
-                    "type": "error",
-                    "session_id": session_id,
-                    "error": error_msg
-                })
-                return None
-                
-            # Validate required fields
-            if "language" not in metadata:
-                error_msg = "Missing required field: language"
-                logger.warning(f"[WS {session_id}] {error_msg}")
-                await websocket.send_json({
-                    "type": "error",
-                    "session_id": session_id,
-                    "error": error_msg
-                })
-                return None
-                
-            # Add default values for optional fields
-            metadata.setdefault("session_id", session_id)
-            
-            logger.info(f"[WS {session_id}] Starting streaming for language: {metadata['language']}")
-            
-            await websocket.send_json({
-                "type": "session_started",
-                "session_id": session_id
-            })
-            
-            return metadata
-            
-        except json.JSONDecodeError as e:
-            error_msg = f"Invalid JSON format for metadata: {str(e)}"
-            logger.error(f"[WS {session_id}] {error_msg}")
-            await websocket.send_json({
-                "type": "error",
-                "session_id": session_id,
-                "error": "Invalid JSON format for metadata"
-            })
-            return None
-            
-    except Exception as e:
-        logger.error(f"[WS {session_id}] Error receiving metadata: {str(e)}", exc_info=True)
-        return None
-
-
-async def receive_audio_chunks(websocket: WebSocket) -> AsyncGenerator[Tuple[Optional[str], bytes], None]:
-    """Receive audio chunks from WebSocket iterator.
-    Yields tuples of (audio_id, audio_data).
-    audio_id is extracted from binary frame header or None for text frames.
-    """
-    logger.debug("Ready to receive audio chunks...")
-    chunks_count = 0
-    current_audio_id = None
-
-    try:
-        while True:
-            try:
-                message = await websocket.receive()
-
-                # Check for disconnect
-                if "type" in message and message["type"] == "websocket.disconnect":
-                    logger.debug("Got disconnect signal")
-                    break
-
-                # Only handle binary frames with UUID header
-                # Format: [16 bytes UUID] + [audio data]
-                # Special case: UUID = all zeros means end session
-                if "bytes" in message:
-                    data = message.get("bytes")
-                    if data and len(data) > 16:
-                        import struct
-                        most_sig = struct.unpack('>q', data[:8])[0]
-                        least_sig = struct.unpack('>q', data[8:16])[0]
-
-                        # Check for end session signal (all zeros UUID)
-                        if most_sig == 0 and least_sig == 0:
-                            logger.debug("Received end session signal")
-                            break
-
-                        # Format as standard UUID string
-                        audio_id_hex = f"{(most_sig & 0xFFFFFFFFFFFFFFFF):016x}{(least_sig & 0xFFFFFFFFFFFFFFFF):016x}"
-                        current_audio_id = f"{audio_id_hex[:8]}-{audio_id_hex[8:12]}-{audio_id_hex[12:16]}-{audio_id_hex[16:20]}-{audio_id_hex[20:]}"
-
-                        audio_data = data[16:]
-                        chunks_count += 1
-                        if chunks_count <= 3 or chunks_count % 100 == 0:
-                            logger.debug(f"Binary chunk #{chunks_count}, audioId={current_audio_id}, size={len(audio_data)}")
-
-                        yield (current_audio_id, audio_data)
-
-            except WebSocketDisconnect:
-                logger.debug("WebSocket disconnected")
-                break
-
-    except Exception as e:
-        logger.error(f"Error receiving chunks: {e}")
-
-
-
-async def transcribe_partial(websocket: WebSocket, audio_data: bytes, language: str, session_id: str, audio_id: Optional[str] = None):
-    """Perform partial transcription"""
-    if model is None:
-        logger.error(f"[WS {session_id}] Model not loaded")
-        return
-
-    try:
-        # Log audio stats
-        audio_duration = len(audio_data) / (16000 * 2)  # 16kHz, 16-bit = 2 bytes
-        logger.debug(f"[WS {session_id}] Transcribing {len(audio_data)} bytes (~{audio_duration:.2f}s) of audio")
-        
-        # Convert raw bytes (Int16) to float32 array for Whisper
-        start_time = datetime.now()
-        audio_np = np.frombuffer(audio_data, dtype=np.int16).flatten().astype(np.float32) / 32768.0
-        
-        # Perform transcription
-        segments, _ = model.transcribe(
-            audio_np,
-            language=language,
-            task="transcribe",
-            beam_size=1,  # Faster for partial
-            best_of=1
-        )
-        
-        # Process results
-        text_parts = [segment.text for segment in segments]
-        full_text = " ".join(part.strip() for part in text_parts).strip()
-        
-        process_time = (datetime.now() - start_time).total_seconds() * 1000
-        
-        # Only send if we have text
-        if full_text:
-            logger.info(f"[WS {session_id}] Partial ({process_time:.0f}ms): {full_text}")
-            
-            try:
-                await websocket.send_json({
-                    "type": "partial_result",
-                    "session_id": session_id,
-                    "audio_id": audio_id,
-                    "text": full_text,
-                    "processing_time_ms": process_time
-                })
-            except Exception as e:
-                logger.error(f"[WS {session_id}] Failed to send partial result: {str(e)}")
-                raise
-        else:
-            logger.debug(f"[WS {session_id}] No speech detected in audio chunk")
-            
-    except Exception as e:
-        error_msg = f"Partial transcription error: {str(e)}"
-        logger.error(f"[WS {session_id}] {error_msg}", exc_info=True)
-        
-        try:
-            await websocket.send_json({
-                "type": "error",
-                "session_id": session_id,
-                "audio_id": audio_id,
-                "error": error_msg
-            })
-        except:
-            logger.warning(f"[WS {session_id}] Failed to send error message to client")
-
-async def transcribe_final(websocket: WebSocket, audio_data: bytes, language: str, session_id: str, audio_id: Optional[str] = None):
-    """Perform final transcription"""
-    if model is None:
-        return
-
-    try:
-        audio_np = np.frombuffer(audio_data, dtype=np.int16).flatten().astype(np.float32) / 32768.0
-        
-        segments, info = model.transcribe(
-            audio_np,
-            language=language,
-            task="transcribe",
-            beam_size=5, # Better quality for final
-            best_of=5
-        )
-        
-        text_parts = [segment.text for segment in segments]
-        full_text = " ".join(part.strip() for part in text_parts).strip()
-
-        logger.info(f"Final transcription: {full_text}")
-        await websocket.send_json({
-            "type": "final_result",
-            "session_id": session_id,
-            "audio_id": audio_id,
-            "text": full_text
-        })
-
-    except Exception as e:
-        logger.error(f"Final transcription error: {e}")
 
 
 # ============================================================================

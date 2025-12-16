@@ -22,7 +22,6 @@ import kotlinx.coroutines.launch
 import android.app.NotificationManager
 import dev.onelenyk.laas.audio.buffer.AudioBuffer
 import dev.onelenyk.laas.audio.buffer.AudioRecorder
-import dev.onelenyk.laas.audio.reco.VoskRecognizer
 import dev.onelenyk.laas.permissions.DefaultPermissionData
 
 class TranscriptionService : Service() {
@@ -32,7 +31,6 @@ class TranscriptionService : Service() {
     private lateinit var database: AppDatabase
 
     private lateinit var audioRecorder: AudioRecorder
-    private lateinit var voskRecognizer: VoskRecognizer
     private lateinit var audioBuffer: AudioBuffer
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -49,12 +47,14 @@ class TranscriptionService : Service() {
         permissionData = DefaultPermissionData()
         createNotificationChannel()
         audioBuffer = AudioBuffer(capacity = 16000 * 5)
+        /*
         voskRecognizer = VoskRecognizer(this)
         voskRecognizer.setResultListener { result ->
             serviceScope.launch {
                 repository.insertTranscription(result)
             }
         }
+        */
         audioRecorder = AudioRecorder(this, audioBuffer, permissionData)
     }
 
@@ -67,7 +67,9 @@ class TranscriptionService : Service() {
         startForeground(NOTIFICATION_ID, createNotification("Listening for speech..."))
 
         audioRecorder.startRecording()
+        /*
         voskRecognizer.startRecognition()
+        */
 
         return START_STICKY
     }
@@ -75,8 +77,10 @@ class TranscriptionService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         audioRecorder.stopRecording()
+        /*
         voskRecognizer.stopRecognition()
         voskRecognizer.destroy()
+        */
         serviceScope.cancel()
     }
 

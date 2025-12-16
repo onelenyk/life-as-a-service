@@ -14,7 +14,7 @@ import com.arkivanov.decompose.router.stack.pop
 import com.arkivanov.decompose.router.stack.push
 import com.arkivanov.decompose.value.MutableValue
 import com.arkivanov.decompose.value.Value
-import dev.onelenyk.laas.audio.reco.VoskRecognizer
+// import dev.onelenyk.laas.audio.reco.VoskRecognizer // Removed as Vosk deprecated
 import dev.onelenyk.laas.permissions.PermissionData
 import dev.onelenyk.laas.permissions.PermissionStatus
 import dev.onelenyk.laas.ui.screens.ModelManagementViewModel
@@ -23,7 +23,6 @@ import android.content.Context
 import kotlinx.serialization.Serializable
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import dev.onelenyk.laas.legacy.DefaultSTTComponent
 import dev.onelenyk.laas.navigation.BackendSetupComponent
 import dev.onelenyk.laas.navigation.DefaultBackendSetupComponent
 
@@ -43,10 +42,10 @@ class RootComponent(
     }
 
     private val permissionData: PermissionData by inject()
-    private val voskRecognizer: VoskRecognizer by inject()
+    // private val voskRecognizer: VoskRecognizer by inject() // Removed as Vosk deprecated
     private val voiceInteractionManager: dev.onelenyk.laas.audio.orchestrator.VoiceInteractionManager by inject()
     private val transcriptionRepository: dev.onelenyk.laas.data.repository.TranscriptionRepository by inject()
-    private val voskModelSetupViewModel: dev.onelenyk.laas.ui.screens.VoskModelSetupViewModel by inject()
+    // private val voskModelSetupViewModel: dev.onelenyk.laas.ui.screens.VoskModelSetupViewModel by inject() // Removed as Vosk deprecated
     private val httpClient: io.ktor.client.HttpClient by inject()
 
     private val navigation = StackNavigation<Configuration>()
@@ -81,8 +80,9 @@ class RootComponent(
             is Configuration.Main -> Child.Main(mainComponent(context))
             is Configuration.Settings -> Child.Settings(settingsComponent(context))
             is Configuration.History -> Child.History(historyComponent(context))
-            is Configuration.VoskModelSetup -> Child.VoskModelSetup(voskModelSetupComponent(context))
+            // is Configuration.VoskModelSetup -> Child.VoskModelSetup(voskModelSetupComponent(context)) // Removed as Vosk deprecated
             is Configuration.BackendSetup -> Child.BackendSetup(backendSetupComponent(context))
+            else -> throw IllegalStateException("Unknown configuration: $config")
         }
 
     private fun mainComponent(componentContext: ComponentContext): MainComponent =
@@ -123,12 +123,15 @@ class RootComponent(
             componentContext = componentContext,
         )
 
+    /*
     private fun voskModelSetupComponent(componentContext: ComponentContext): VoskModelSetupComponent =
         DefaultVoskModelSetupComponent(
             componentContext = componentContext,
             voskModelSetupViewModel = voskModelSetupViewModel,
             onBackClicked = { navigation.pop() }
         )
+    */
+
 
     private fun backendSetupComponent(componentContext: ComponentContext): BackendSetupComponent =
         BackendSetupComponentFactory.create(httpClient, context)

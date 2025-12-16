@@ -1,10 +1,12 @@
 package dev.onelenyk.laas.ui.components
 
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -45,7 +47,9 @@ fun QRCodeScanner(
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                 
-                imageAnalysis.setAnalyzer(Executors.newSingleThreadExecutor()) { imageProxy ->
+                imageAnalysis.setAnalyzer(
+                    Executors.newSingleThreadExecutor(),
+                    @OptIn(ExperimentalGetImage::class) { imageProxy ->
                     val mediaImage = imageProxy.image
                     if (mediaImage != null) {
                         val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
@@ -71,6 +75,7 @@ fun QRCodeScanner(
                         imageProxy.close()
                     }
                 }
+                )
                 
                 try {
                     cameraProvider.unbindAll()

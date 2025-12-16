@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+.env
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+
+# Git
+.git/
+
+# Test/cache artifacts
+.pytest_cache/
+.coverage
+
+# Temporary files
+*.tmp
+*.temp

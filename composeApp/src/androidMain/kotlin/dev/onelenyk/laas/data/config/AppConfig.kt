@@ -67,7 +67,7 @@ fun AppConfig.getBackendConfig(): Flow<BackendConfig> {
             host = ip,
             port = port.toIntOrNull() ?: 8000,
             useHttps = useHttps,
-            transport = TransportType.WEBSOCKET
+            transport = "WEBSOCKET"
         )
     }
 }

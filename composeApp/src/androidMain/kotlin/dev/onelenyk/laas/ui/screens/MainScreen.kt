@@ -22,7 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.arkivanov.decompose.extensions.compose.jetbrains.subscribeAsState
-import dev.onelenyk.laas.audio.orchestrator.VoiceInteractionState
+import dev.onelenyk.laas.audio.orchestrator.*
 import dev.onelenyk.laas.navigation.MainComponent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -40,7 +40,6 @@ import kotlin.math.cos
 import kotlin.math.sin
 import dev.onelenyk.laas.ui.components.TranscriptionItem
 import dev.onelenyk.laas.ui.components.ConnectionStatusRow
-import dev.onelenyk.laas.audio.websocket.manager.WebSocketAudioManager
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import org.koin.androidx.compose.koinViewModel
@@ -96,14 +95,15 @@ fun MainScreen(component: MainComponent) {
 
                     Text(
                         when (model.voiceState) {
-                            VoiceInteractionState.IDLE -> "Idle - Press mic to start"
-                            VoiceInteractionState.LISTENING -> "Listening for speech..."
-                            VoiceInteractionState.RECOGNIZING -> "Recognizing..."
+                            VoiceInteractionStateEnum.IDLE -> "Idle - Press mic to start"
+                            VoiceInteractionStateEnum.LISTENING -> "Listening for speech..."
+                            VoiceInteractionStateEnum.RECOGNIZING -> "Recognizing..."
+                            else -> "Unknown state"
                         }
                     )
                     
                     // Show duration when recording
-                    if (model.voiceState != VoiceInteractionState.IDLE && model.recordingDuration > 0) {
+                    if (model.voiceState != VoiceInteractionStateEnum.IDLE && model.recordingDuration > 0) {
                         Spacer(modifier = Modifier.height(4.dp))
                         val seconds = model.recordingDuration / 1000
                         val minutes = seconds / 60
@@ -120,7 +120,7 @@ fun MainScreen(component: MainComponent) {
                         )
                     }
                     
-                    if (model.voiceState != VoiceInteractionState.IDLE) {
+                    if (model.voiceState != VoiceInteractionStateEnum.IDLE) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text("Audio Level:")
                         Spacer(modifier = Modifier.height(4.dp))
@@ -150,7 +150,7 @@ fun MainScreen(component: MainComponent) {
                 contentAlignment = Alignment.Center
             ) {
                 // Calculate glow intensity based on RMS
-                val glowIntensity = if (model.voiceState != VoiceInteractionState.IDLE) {
+                val glowIntensity = if (model.voiceState != VoiceInteractionStateEnum.IDLE) {
                     ((model.rmsDb + 30f).coerceAtLeast(0f) / 30f).coerceIn(0f, 1f)
                 } else {
                     0f
@@ -159,8 +159,8 @@ fun MainScreen(component: MainComponent) {
                 // Particle effect - draw particles around the button
                 if (glowIntensity > 0.2f) {
                     val particleColor = when (model.voiceState) {
-                        VoiceInteractionState.LISTENING -> Color(0xFF2196F3)
-                        VoiceInteractionState.RECOGNIZING -> Color(0xFFF44336)
+                        VoiceInteractionStateEnum.LISTENING -> Color(0xFF2196F3)
+                        VoiceInteractionStateEnum.RECOGNIZING -> Color(0xFFF44336)
                         else -> Color.Transparent
                     }
                     
@@ -196,8 +196,8 @@ fun MainScreen(component: MainComponent) {
                             .clip(CircleShape)
                             .background(
                                 when (model.voiceState) {
-                                    VoiceInteractionState.LISTENING -> Color(0xFF2196F3).copy(alpha = 0.4f * glowIntensity)
-                                    VoiceInteractionState.RECOGNIZING -> Color(0xFFF44336).copy(alpha = 0.5f * glowIntensity)
+                                    VoiceInteractionStateEnum.LISTENING -> Color(0xFF2196F3).copy(alpha = 0.4f * glowIntensity)
+                                    VoiceInteractionStateEnum.RECOGNIZING -> Color(0xFFF44336).copy(alpha = 0.5f * glowIntensity)
                                     else -> Color.Transparent
                                 }
                             )
@@ -212,8 +212,8 @@ fun MainScreen(component: MainComponent) {
                             .clip(CircleShape)
                             .background(
                                 when (model.voiceState) {
-                                    VoiceInteractionState.LISTENING -> Color(0xFF2196F3).copy(alpha = 0.5f * glowIntensity)
-                                    VoiceInteractionState.RECOGNIZING -> Color(0xFFF44336).copy(alpha = 0.6f * glowIntensity)
+                                    VoiceInteractionStateEnum.LISTENING -> Color(0xFF2196F3).copy(alpha = 0.5f * glowIntensity)
+                                    VoiceInteractionStateEnum.RECOGNIZING -> Color(0xFFF44336).copy(alpha = 0.6f * glowIntensity)
                                     else -> Color.Transparent
                                 }
                             )
@@ -228,8 +228,8 @@ fun MainScreen(component: MainComponent) {
                             .clip(CircleShape)
                             .background(
                                 when (model.voiceState) {
-                                    VoiceInteractionState.LISTENING -> Color(0xFF2196F3).copy(alpha = 0.7f * glowIntensity)
-                                    VoiceInteractionState.RECOGNIZING -> Color(0xFFF44336).copy(alpha = 0.8f * glowIntensity)
+                                    VoiceInteractionStateEnum.LISTENING -> Color(0xFF2196F3).copy(alpha = 0.7f * glowIntensity)
+                                    VoiceInteractionStateEnum.RECOGNIZING -> Color(0xFFF44336).copy(alpha = 0.8f * glowIntensity)
                                     else -> Color.Transparent
                                 }
                             )
@@ -237,7 +237,7 @@ fun MainScreen(component: MainComponent) {
                 }
 
                 // Animated background circle with color intensity
-                val animatedScale = if (model.voiceState != VoiceInteractionState.IDLE) {
+                val animatedScale = if (model.voiceState != VoiceInteractionStateEnum.IDLE) {
                     1f + glowIntensity * 0.25f
                 } else {
                     1f
@@ -245,9 +245,10 @@ fun MainScreen(component: MainComponent) {
 
                 // Main button with MUCH MORE dynamic color intensity
                 val baseColor = when (model.voiceState) {
-                    VoiceInteractionState.IDLE -> MaterialTheme.colorScheme.secondary
-                    VoiceInteractionState.LISTENING -> Color(0xFF2196F3)
-                    VoiceInteractionState.RECOGNIZING -> Color(0xFFF44336)
+                    VoiceInteractionStateEnum.IDLE -> MaterialTheme.colorScheme.secondary
+                    VoiceInteractionStateEnum.LISTENING -> Color(0xFF2196F3)
+                    VoiceInteractionStateEnum.RECOGNIZING -> Color(0xFFF44336)
+                    else -> Color.Gray
                 }
 
                 // Brighten color MUCH MORE based on RMS

@@ -3,7 +3,6 @@ package dev.onelenyk.laas.ui.screens
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import dev.onelenyk.laas.audio.reco.VoskRecognizer
 import dev.onelenyk.laas.data.model.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,7 +12,7 @@ import kotlinx.coroutines.launch
 class VoskModelSetupViewModel(
     private val modelManager: ModelManager,
     private val modelDownloader: ModelDownloader,
-    private val voskRecognizer: VoskRecognizer
+    // private val voskRecognizer: VoskRecognizer // Removed as Vosk is deprecated
 ) : ViewModel() {
 
     private val _modelStates = MutableStateFlow<List<ModelState>>(emptyList())
@@ -76,34 +75,39 @@ class VoskModelSetupViewModel(
     }
 
     fun activateModel(model: VoskModel) {
-        Log.d("VoskModelSetupVM", "Activating model: ${model.name}")
+        Log.d("VoskModelSetupVM", "Activating model: ${model.name} - DISABLED (Vosk deprecated)")
         
-        val modelPath = modelManager.getModelPath(model.id)
+        // voskRecognizer.loadModelFromPath(
+        //     modelPath,
+        //     onSuccess = {
+        //         Log.d("VoskModelSetupVM", "Model activated successfully")
+        //         
+        //         // Update old active model to DOWNLOADED
+        //         _activeModelId.value?.let { oldId ->
+        //             updateModelState(oldId) { it.copy(status = ModelStatus.DOWNLOADED) }
+        //         }
+        //         
+        //         // Update new active model to ACTIVE
+        //         updateModelState(model.id) { it.copy(status = ModelStatus.ACTIVE) }
+        //         _activeModelId.value = model.id
+        //     },
+        //     onError = { exception ->
+        //         Log.e("VoskModelSetupVM", "Failed to activate model", exception)
+        //         updateModelState(model.id) { 
+        //             it.copy(
+        //                 status = ModelStatus.ERROR,
+        //                 errorMessage = "Failed to load model: ${exception.message}"
+        //             ) 
+        //         }
+        //     }
+        // )
         
-        voskRecognizer.loadModelFromPath(
-            modelPath,
-            onSuccess = {
-                Log.d("VoskModelSetupVM", "Model activated successfully")
-                
-                // Update old active model to DOWNLOADED
-                _activeModelId.value?.let { oldId ->
-                    updateModelState(oldId) { it.copy(status = ModelStatus.DOWNLOADED) }
-                }
-                
-                // Update new active model to ACTIVE
-                updateModelState(model.id) { it.copy(status = ModelStatus.ACTIVE) }
-                _activeModelId.value = model.id
-            },
-            onError = { exception ->
-                Log.e("VoskModelSetupVM", "Failed to activate model", exception)
-                updateModelState(model.id) { 
-                    it.copy(
-                        status = ModelStatus.ERROR,
-                        errorMessage = "Failed to load model: ${exception.message}"
-                    ) 
-                }
-            }
-        )
+        updateModelState(model.id) { 
+            it.copy(
+                status = ModelStatus.ERROR,
+                errorMessage = "Model activation disabled (Vosk deprecated)"
+            ) 
+        }
     }
 
     fun deleteModel(model: VoskModel) {

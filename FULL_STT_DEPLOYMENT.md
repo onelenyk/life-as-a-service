@@ -94,7 +94,7 @@ make simple
 ```bash
 cd backend/docker/full
 docker build -f Dockerfile -t laas-stt-full .
-docker run -p 8000:8000 -e WHISPER_MODEL=base laas-stt-full
+docker run -p 8000:8000 -e WHISPER_MODEL=small laas-stt-full
 ```
 
 ## Application Architecture
@@ -197,7 +197,7 @@ GET http://localhost:8000/redoc   # ReDoc
 ### Environment Variables
 ```bash
 # Whisper Model Configuration
-WHISPER_MODEL=base              # Model size
+WHISPER_MODEL=small              # Model size
 WHISPER_DEVICE=cpu              # Processing device
 WHISPER_COMPUTE_TYPE=int8       # Precision
 
@@ -240,7 +240,7 @@ services:
   stt-backend:
     build: ./backend
     environment:
-      - WHISPER_MODEL=base
+      - WHISPER_MODEL=small
       - WHISPER_DEVICE=cpu
     ports:
       - "8000:8000"
@@ -294,7 +294,7 @@ wscat -c ws://localhost:8000/ws/stt
 
 ### Model Selection
 - **Development**: `tiny` or `base` model
-- **Production**: `base` or `small` model
+- **Production**: `small` model (default)
 - **High Accuracy**: `medium` or `large` model
 
 ### Hardware Optimization
@@ -348,7 +348,7 @@ spec:
         - containerPort: 8000
         env:
         - name: WHISPER_MODEL
-          value: "base"
+          value: "small"
         resources:
           requests:
             memory: "2Gi"
